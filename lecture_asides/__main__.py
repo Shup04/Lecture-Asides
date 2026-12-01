@@ -163,6 +163,13 @@ def process(lecture, args):
 
 
 def main(argv=None):
+    if not (sys.argv[1:] if argv is None else argv):
+        try:
+            from .gui import main as open_window
+        except ImportError as exc:
+            print(f"Desktop UI unavailable ({exc}). Use --help for terminal commands.", file=sys.stderr)
+            return 1
+        return open_window([])
     try:
         run(parser().parse_args(argv))
     except BlockingIOError:

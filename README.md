@@ -1,8 +1,16 @@
 # Lecture Asides
 
-Record a lecture on a Linux laptop or import an existing video. Lecture Asides creates an Obsidian transcript with speaker turns, full topic notes, and a short list of remarks that change what to study or submit. A keynote about an exam, deadline, or grading exception includes transcript excerpts and links back to the conversation.
+Open **Lecture Asides** from the application menu on the PC. On another Linux machine, run `./launch.sh` from the checkout to open the desktop window. To add it to that computer’s app menu, run `./launch.sh --install-menu` once. The launcher uses the project’s Python environment when present. The window needs Python 3.11+ with Tk.
 
-The program runs locally. WhisperX transcribes and distinguishes voices on the computer. Running the optional `notes` command sends the transcript text, anonymous speaker labels, and segment IDs to OpenAI. Recording, transcription, note generation, and Git sync are separate commands. Check your course's recording and external-processing permissions before using either feature in class.
+### Try it in a minute
+
+1. Choose **Open sample lecture**. It loads a 31-second synthetic classroom exchange with prepared notes and two voices, fully offline.
+2. In **Keynotes**, find the corrected lab deadline and click **00:15**. The app opens **Transcript** and highlights the instructor’s answer.
+3. Click the highlighted speaker turn’s timestamp to hear it, or choose **Play** to listen from the beginning. **Full notes** shows the longer explanation.
+
+Use **Record lecture** for your microphone or **Import file** for a real video or audio file. **Setup** shows which tools are available for local transcription and optional note generation. **Vault options** opens the saved files, switches vaults, or syncs reviewed Markdown. The sample and your lectures are stored in the selected local Obsidian vault.
+
+WhisperX transcribes and distinguishes voices on the computer. Generating notes sends transcript text, anonymous speaker labels, and segment IDs to the OpenAI API. Check your course's recording and external-processing permissions before using either feature in class.
 
 ## Start on EndeavourOS
 
@@ -102,7 +110,7 @@ By default the sync includes Markdown under `Notes/` and `Keynotes/`, including 
 
 Use a ten-minute mock lecture with two voices. Include a quietly mentioned grading exception, a student's guess about the deadline, and a later correction from the instructor. Record from across the room. See whether the transcript separates the speakers and whether you can confirm the final deadline from Keynotes in under two minutes.
 
-The automated checks use synthetic media, local Git remotes and stand-ins for model inference. Run them from the checkout.
+The automated checks use synthetic media, local Git remotes and stand-ins for model inference. Run them from the checkout. To include the window interaction tests, set `LECTURE_ASIDES_GUI_TESTS=1` and use a dedicated graphical test display.
 
 ```sh
 python3 -m unittest discover -s tests -v
