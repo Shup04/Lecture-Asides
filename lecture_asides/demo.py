@@ -8,7 +8,7 @@ from .library import Library, Lecture, atomic_write, get_json, lock, put_json
 
 
 def load_demo(library: Library) -> Lecture:
-    """Open the same sample on each visit, restoring any missing generated files."""
+    """Reopen the sample and repair missing assets, respecting transcript deletion."""
     data = files(__package__).joinpath("data")
     fixture = json.loads(data.joinpath("physics-lab.json").read_text(encoding="utf-8"))
     library.initialize()
@@ -25,6 +25,8 @@ def load_demo(library: Library) -> Lecture:
             raise ValueError(f"Unexpected link in sample recording: {audio}")
         if not audio.exists():
             atomic_write(audio, data.joinpath("physics-lab.mp3").read_bytes())
+        if lecture.has_deleted_transcript:
+            return lecture
         transcript_file = lecture.state / "transcript.json"
         analysis_file = lecture.state / "analysis.json"
         if not transcript_file.exists():

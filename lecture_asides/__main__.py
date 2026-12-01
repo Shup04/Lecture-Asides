@@ -32,6 +32,8 @@ def parser():
     transcribe = commands.add_parser("transcribe", help="create the timestamped transcript with local WhisperX")
     transcribe.add_argument("id")
     transcribe.add_argument("--no-diarize", action="store_true", help="transcribe without distinguishing voices")
+    commands.add_parser("delete-transcript", help="move a transcript to the lecture's local trash").add_argument("id")
+    commands.add_parser("restore-transcript", help="restore the deleted transcript and its edits").add_argument("id")
     notes = commands.add_parser("notes", help="send the transcript to OpenAI for notes, keynotes and possible roles")
     notes.add_argument("id")
     sync = commands.add_parser("sync", help="opt-in Git sync for the vault's Markdown")
@@ -115,6 +117,15 @@ def run(args):
                 print(capture.stop_recording(lecture.media))
     elif args.action in ("transcribe", "notes"):
         process(library.open(args.id), args)
+    elif args.action in ("delete-transcript", "restore-transcript"):
+        lecture = library.open(args.id)
+        with lock(lecture.state):
+            if args.action == "delete-transcript":
+                lecture.delete_transcript()
+                print("Transcript moved to trash.")
+            else:
+                lecture.restore_transcript()
+                print("Transcript restored.")
     elif args.action == "sync":
         from . import sync
         if args.operation == "init":
@@ -138,6 +149,9 @@ def report_transcription(stage, percent=None):
 def process(lecture, args):
     from . import providers
     with lock(lecture.state):
+        if lecture.has_deleted_transcript:
+            raise ValueError("This transcript is in the trash. Use 'restore-transcript ID' to recover it, "
+                             "or import the saved recording as a new lecture for a fresh transcript.")
         transcript_file = lecture.state / "transcript.json"
         analysis_file = lecture.state / "analysis.json"
         if transcript_file.is_file():

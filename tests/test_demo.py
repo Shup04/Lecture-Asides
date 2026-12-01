@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lecture_asides import markdown
+from lecture_asides.__main__ import main
 from lecture_asides.capture import recording_status
 from lecture_asides.demo import load_demo
 from lecture_asides.library import Library, get_json
@@ -44,3 +45,24 @@ class DemoTest(unittest.TestCase):
         self.assertEqual(note.read_text(), "My own notes\n")
         self.assertTrue((lecture.media / "audio.mp3").is_file())
         self.assertTrue((lecture.state / "Notes.generated.md").is_file())
+
+    def test_reopening_sample_respects_deleted_transcript(self):
+        lecture = load_demo(self.library)
+        transcript = self.library.vault / "Transcripts" / f"{lecture.id}.md"
+        note = self.library.vault / "Notes" / f"{lecture.id}.md"
+        transcript.write_text("My corrected transcript\n")
+        note.write_text("My own notes\n")
+        self.assertEqual(main(["--vault", str(self.library.vault), "delete-transcript", lecture.id]), 0)
+        (lecture.media / "audio.mp3").unlink()
+
+        reopened = load_demo(self.library)
+        self.assertEqual(reopened.id, lecture.id)
+        self.assertTrue(reopened.has_deleted_transcript)
+        self.assertFalse(transcript.exists())
+        self.assertFalse((lecture.state / "transcript.json").exists())
+        self.assertFalse((lecture.state / "analysis.json").exists())
+        self.assertTrue((lecture.media / "audio.mp3").is_file())
+        self.assertEqual(note.read_text(), "My own notes\n")
+
+        self.assertEqual(main(["--vault", str(self.library.vault), "restore-transcript", lecture.id]), 0)
+        self.assertEqual(transcript.read_text(), "My corrected transcript\n")

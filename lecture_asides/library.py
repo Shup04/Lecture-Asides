@@ -5,12 +5,14 @@ from dataclasses import dataclass
 from datetime import datetime
 import fcntl
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 
 def atomic_write(path, content):
@@ -111,6 +113,64 @@ class Lecture:
         if directory.parent.is_symlink() or directory.is_symlink():
             raise ValueError(f"Unexpected link in recordings: {directory}")
         return directory
+
+    @property
+    def _transcript_trash(self):
+        return self.state / "deleted-transcript.zip"
+
+    @property
+    def has_deleted_transcript(self):
+        return os.path.lexists(self._transcript_trash)
+
+    def _transcript_files(self):
+        files = {name: self.state / name for name in
+                 ("transcript.json", "analysis.json", "Transcripts.sha256", "Transcripts.generated.md")}
+        files["transcript.md"] = subdir(self.library.vault, "Transcripts") / f"{self.id}.md"
+        for path in (*files.values(), self._transcript_trash):
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise ValueError(f"Expected a regular file at {path}")
+        return files
+
+    def _archived_contents(self, files):
+        try:
+            with ZipFile(self._transcript_trash) as archive:
+                names = archive.namelist()
+                if (not {"transcript.md", "transcript.json"}.intersection(names)
+                        or not set(names).issubset(files) or len(names) != len(set(names))):
+                    raise ValueError("Unexpected contents in the deleted transcript archive.")
+                saved = {name: archive.read(name) for name in names}
+        except BadZipFile:
+            raise ValueError("The deleted transcript archive is damaged.") from None
+        # An editor or vault sync may have supplied another version of a page.
+        for name, path in files.items():
+            if path.exists() and path.read_bytes() != saved.get(name):
+                raise ValueError(f"A different file exists at {path}. Move it aside and retry.")
+        return saved
+
+    def delete_transcript(self):
+        """Snapshot the exact export and caches before removing them, under the lecture lock."""
+        files = self._transcript_files()
+        if not self.has_deleted_transcript:
+            if not (files["transcript.md"].exists() or files["transcript.json"].exists()):
+                raise ValueError("This lecture has no transcript to delete.")
+            buffer = BytesIO()
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                for name, path in files.items():
+                    if path.exists():
+                        archive.writestr(name, path.read_bytes())
+            atomic_write(self._transcript_trash, buffer.getvalue())
+        for name in self._archived_contents(files):
+            files[name].unlink(missing_ok=True)
+
+    def restore_transcript(self):
+        """Restore missing members; keep the archive until all original files are present."""
+        files = self._transcript_files()
+        if not self.has_deleted_transcript:
+            raise ValueError("This lecture has no deleted transcript to restore.")
+        for name, data in self._archived_contents(files).items():
+            if not files[name].exists():
+                atomic_write(files[name], data)
+        self._transcript_trash.unlink()
 
     def export(self, folder, content):
         """Refresh our previous export, preserving handwritten edits or unrelated files."""
