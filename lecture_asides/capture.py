@@ -30,18 +30,22 @@ def _check_tools():
             raise RuntimeError(f"Install FFmpeg to provide the missing {tool} command.")
 
 
-def _validate(path):
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-         "stream=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True, text=True, errors="replace",
-    )
+def audio_duration(path: Path) -> float:
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+             "stream=duration", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, errors="replace",
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("Install FFmpeg to provide the missing ffprobe command.") from exc
     try:
         duration = float(probe.stdout.strip())
     except ValueError:
         duration = 0
     if probe.returncode or not math.isfinite(duration) or duration <= 0:
         raise RuntimeError(f"No readable audio in {path.name}.")
+    return duration
 
 
 def _assert_empty(directory):
@@ -69,7 +73,7 @@ def import_media(lecture_dir: Path, source: Path) -> Path:
             )
             if result.returncode:
                 raise ValueError(f"Could not import the audio track: {result.stderr.strip()[-1500:]}")
-            _validate(staged)
+            audio_duration(staged)
             return staged.replace(directory / AUDIO_NAME)
 
 
@@ -190,7 +194,7 @@ def stop_recording(lecture_dir: Path) -> Path:
         if not partial.exists():
             state_path.unlink(missing_ok=True)
             raise ValueError("This lecture has no recording to finalize.")
-        _validate(partial)
+        audio_duration(partial)
         partial.replace(audio)
         state_path.unlink(missing_ok=True)
         return audio
