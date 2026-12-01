@@ -1,0 +1,178 @@
+"""Command-line interface for the lecture vault."""
+
+import argparse
+import os
+from pathlib import Path
+import sys
+
+from . import capture, markdown
+from .library import Library, get_json, lock, put_json
+
+
+def parser():
+    cli = argparse.ArgumentParser(prog="lecture-asides", description="Record, transcribe, and review a lecture locally.")
+    cli.add_argument("--vault", type=Path, default=Path(os.environ.get("LECTURE_ASIDES_VAULT") or "~/Documents/Lecture Asides"),
+                     help="Obsidian vault root (also LECTURE_ASIDES_VAULT)")
+    commands = cli.add_subparsers(dest="action", required=True)
+    commands.add_parser("init", help="prepare the lecture directories in a vault")
+    commands.add_parser("list", help="list lectures captured on this machine")
+    ingest = commands.add_parser("import", help="import local audio or video; omit the file to use the file picker")
+    ingest.add_argument("file", type=Path, nargs="?")
+    ingest.add_argument("--title")
+    ingest.add_argument("--course", default="")
+    record = commands.add_parser("record", help="control the background microphone recorder")
+    controls = record.add_subparsers(dest="operation", required=True)
+    start = controls.add_parser("start")
+    start.add_argument("--title", required=True)
+    start.add_argument("--course", default="")
+    start.add_argument("--device", default="default", help="PulseAudio/PipeWire-Pulse source name")
+    controls.add_parser("status")
+    controls.add_parser("stop").add_argument("id", nargs="?", help="optional lecture ID to stop or recover")
+    transcribe = commands.add_parser("transcribe", help="create the timestamped transcript with local WhisperX")
+    transcribe.add_argument("id")
+    transcribe.add_argument("--no-diarize", action="store_true", help="transcribe without distinguishing voices")
+    notes = commands.add_parser("notes", help="send the transcript to OpenAI for notes, keynotes and possible roles")
+    notes.add_argument("id")
+    sync = commands.add_parser("sync", help="opt-in Git sync for the vault's Markdown")
+    git = sync.add_subparsers(dest="operation", required=True)
+    git.add_parser("init").add_argument("--remote", required=True, help="your dedicated private GitHub repository URL")
+    git.add_parser("run").add_argument("--include-transcripts", action="store_true",
+                                       help="also publish transcript Markdown")
+    return cli
+
+
+def pick_media():
+    try:
+        import tkinter
+        from tkinter.filedialog import askopenfilename
+    except ImportError as exc:
+        raise RuntimeError("For the file picker install Tk, or pass the path after 'import'.") from exc
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError as exc:
+        raise RuntimeError("The file picker needs a graphical session. You can pass the media path after 'import'.") from exc
+    try:
+        root.withdraw()
+        name = askopenfilename(parent=root, title="Choose a lecture video or audio file")
+        return Path(name) if name else None
+    finally:
+        root.destroy()
+
+
+def ingest(library, args, source=None):
+    title = args.title if args.title is not None else source.stem
+    lecture = library.create(title, args.course)
+    try:
+        with lock(lecture.state):
+            if source is None:
+                capture.start_recording(lecture.media, device=args.device)
+            else:
+                capture.import_media(lecture.media, source)
+    except (RuntimeError, ValueError, OSError):
+        # Keep recoverable recordings and only remove a fresh, unused entry.
+        if capture.recording_status(lecture.media) == "empty":
+            (lecture.media / ".recorder.log").unlink(missing_ok=True)
+            lecture.media.rmdir()
+            (lecture.state / "lecture.json").unlink()
+            lecture.state.rmdir()
+        raise
+    print(lecture.id)
+
+
+def recordings(library):
+    return [(item, status) for item in library.lectures()
+            if (status := capture.recording_status(item.media)) in ("recording", "interrupted")]
+
+
+def run(args):
+    library = Library(args.vault)
+    if args.action == "init":
+        library.initialize()
+        print(library.vault)
+    elif args.action == "list":
+        for lecture in library.lectures():
+            print(f"{lecture.id}\t{capture.recording_status(lecture.media)}\t{lecture.metadata['title']}")
+    elif args.action == "import":
+        source = args.file.expanduser() if args.file else pick_media()
+        if source is not None:
+            if not source.is_file():
+                raise ValueError(f"Media file does not exist: {source}")
+            ingest(library, args, source)
+    elif args.action == "record":
+        if args.operation == "start":
+            library.initialize()
+            # Hold until the recorder reports ready so two terminals cannot both start it.
+            with lock(library.state):
+                for item, status in recordings(library):
+                    if status == "recording":
+                        raise ValueError(f"Already recording {item.id}. Use 'record stop' first.")
+                ingest(library, args)
+        elif args.operation == "status":
+            current = recordings(library)
+            for lecture, status in current:
+                print(f"{status}\t{lecture.id}\t{lecture.metadata['title']}")
+            if not current:
+                print("No active or interrupted recording.")
+        else:
+            if args.id:
+                lecture = library.open(args.id)
+            else:
+                candidates = recordings(library)
+                active = [item for item, status in candidates if status == "recording"]
+                targets = active or [item for item, _ in candidates]
+                if len(targets) != 1:
+                    raise ValueError("Use 'record status' to find an active or interrupted recording, then 'record stop ID'.")
+                lecture = targets[0]
+            with lock(lecture.state):
+                print(capture.stop_recording(lecture.media))
+    elif args.action in ("transcribe", "notes"):
+        process(library.open(args.id), args)
+    elif args.action == "sync":
+        from . import sync
+        if args.operation == "init":
+            sync.init_sync(library.vault, args.remote)
+            print("Vault connected. Use 'sync run' when your Markdown is ready to share.")
+        else:
+            print(sync.sync_vault(library.vault, include_transcripts=args.include_transcripts))
+
+
+def process(lecture, args):
+    from . import providers
+    with lock(lecture.state):
+        transcript_file = lecture.state / "transcript.json"
+        analysis_file = lecture.state / "analysis.json"
+        if transcript_file.is_file():
+            segments = get_json(transcript_file)
+            if args.action == "transcribe":
+                print("Using the saved transcript. To try different speaker settings, import the recording as a new lecture.")
+        elif args.action == "transcribe":
+            if capture.recording_status(lecture.media) != "ready":
+                raise ValueError("A finished recording or imported media file is required. Check 'record status'.")
+            segments = providers.transcribe(lecture.media / "audio.mp3", diarize=not args.no_diarize)
+            put_json(transcript_file, segments)
+        else:
+            raise ValueError("Use 'transcribe ID' to create a local transcript first.")
+        analysis = get_json(analysis_file) if analysis_file.is_file() else None
+        if args.action == "notes" and analysis is None:
+            analysis = providers.extract_notes(segments)
+            put_json(analysis_file, analysis)
+        print(lecture.export("Transcripts", markdown.transcript_markdown(lecture, segments, analysis)))
+        if args.action == "notes":
+            for folder, page in markdown.note_pages(lecture, segments, analysis).items():
+                print(lecture.export(folder, page))
+
+
+def main(argv=None):
+    try:
+        run(parser().parse_args(argv))
+    except BlockingIOError:
+        print("Another Lecture Asides operation is using this lecture or vault. Retry when it finishes.", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(f"Lecture Asides: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
