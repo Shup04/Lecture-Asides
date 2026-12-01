@@ -1,6 +1,7 @@
 """Command-line interface for the lecture vault."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
@@ -42,21 +43,8 @@ def parser():
 
 
 def pick_media():
-    try:
-        import tkinter
-        from tkinter.filedialog import askopenfilename
-    except ImportError as exc:
-        raise RuntimeError("For the file picker install Tk, or pass the path after 'import'.") from exc
-    try:
-        root = tkinter.Tk()
-    except tkinter.TclError as exc:
-        raise RuntimeError("The file picker needs a graphical session. You can pass the media path after 'import'.") from exc
-    try:
-        root.withdraw()
-        name = askopenfilename(parent=root, title="Choose a lecture video or audio file")
-        return Path(name) if name else None
-    finally:
-        root.destroy()
+    from .chooser import choose_path
+    return choose_path()
 
 
 def ingest(library, args, source=None):
@@ -136,6 +124,17 @@ def run(args):
             print(sync.sync_vault(library.vault, include_transcripts=args.include_transcripts))
 
 
+def report_transcription(stage, percent=None):
+    from .providers import PROGRESS_PREFIX, PROGRESS_STAGES
+    if os.environ.get("LECTURE_ASIDES_PROGRESS") == "json":
+        message = PROGRESS_PREFIX + json.dumps({"stage": stage, "percent": percent})
+    else:
+        message = PROGRESS_STAGES[stage]
+        if percent is not None:
+            message += f" · {percent:g}% of speech segments"
+    print(message, file=sys.stderr, flush=True)
+
+
 def process(lecture, args):
     from . import providers
     with lock(lecture.state):
@@ -148,7 +147,9 @@ def process(lecture, args):
         elif args.action == "transcribe":
             if capture.recording_status(lecture.media) != "ready":
                 raise ValueError("A finished recording or imported media file is required. Check 'record status'.")
-            segments = providers.transcribe(lecture.media / "audio.mp3", diarize=not args.no_diarize)
+            segments = providers.transcribe(lecture.media / "audio.mp3", diarize=not args.no_diarize,
+                                           on_progress=report_transcription)
+            report_transcription("saving")
             put_json(transcript_file, segments)
         else:
             raise ValueError("Use 'transcribe ID' to create a local transcript first.")

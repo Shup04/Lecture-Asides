@@ -8,7 +8,7 @@ Open **Lecture Asides** from the application menu on the PC. On another Linux ma
 2. In **Keynotes**, find the corrected lab deadline and click **00:15**. The app opens **Transcript** and highlights the instructor’s answer.
 3. Click the highlighted speaker turn’s timestamp to hear it, or choose **Play** to listen from the beginning. **Full notes** shows the longer explanation.
 
-Use **Record lecture** for your microphone or **Import file** for a real video or audio file. **Setup** shows which tools are available for local transcription and optional note generation. **Vault options** opens the saved files, switches vaults, or syncs reviewed Markdown. The sample and your lectures are stored in the selected local Obsidian vault.
+Use **Record lecture** for your microphone or **Import file** for a real video or audio file. Import opens the system GTK file chooser through Zenity, with KDialog available as a fallback. The first selection starts in `~/Videos` when available. Later selections start in the last media folder you used during that session. **Setup** shows which tools are available for local transcription and optional note generation. **Vault options** opens the saved files, switches vaults, or syncs reviewed Markdown. The sample and your lectures are stored in the selected local Obsidian vault.
 
 WhisperX transcribes and distinguishes voices on the computer. Generating notes sends transcript text, anonymous speaker labels, and segment IDs to the OpenAI API. Check your course's recording and external-processing permissions before using either feature in class.
 
@@ -61,6 +61,8 @@ Replace `LECTURE_ID` with the ID printed by capture or import.
 ```sh
 lecture-asides transcribe LECTURE_ID
 ```
+
+During processing the app shows elapsed time, recording length, and the current stage. The speech-recognition percentage counts processed speech segments. Model preparation, word alignment, and speaker identification use an activity bar because the engine supplies no reliable completion percentage for those stages. After a minute without a new engine report, the panel also shows the age of the last update. Completion shows the total elapsed time for your run. First-use model downloads, CPU speed, and speaker separation all affect total time.
 
 The transcript assigns labels such as **Speaker 1** across that recording. Overlapping voices or a distant laptop microphone can lead to merged or misplaced turns. To produce a plain transcript without the gated diarization model, use `transcribe LECTURE_ID --no-diarize` on the first run. Repeating the command reuses the saved transcript. To try different model or speaker settings later while preserving existing citations, import the lecture's saved MP3 as a new lecture.
 

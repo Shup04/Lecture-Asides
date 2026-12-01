@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import date
+from functools import partial
 import os
 from pathlib import Path
 import queue
@@ -9,15 +10,18 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
-from tkinter import filedialog, font, messagebox, ttk
+from tkinter import font, messagebox, ttk
 from urllib.parse import urlencode
 
+from .chooser import choose_path
 from .demo import load_demo
 from .desktop import Desktop
 from .library import atomic_write
 from .markdown import timestamp
 from .player import Player
+from .providers import PROGRESS_STAGES
 from .reader import Reader
 from .setup_ui import show_setup
 
@@ -63,12 +67,62 @@ def label(parent, text, size=10, color=TEXT, bold=False):
                     font=("TkDefaultFont", size, "bold" if bold else "normal"))
 
 
+class TranscriptionPanel(tk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent, bg=SURFACE, padx=20, pady=10)
+        self.columnconfigure(0, weight=1)
+        self.heading = label(self, "", 11, bold=True)
+        self.heading.grid(row=0, column=0, sticky="w")
+        self.phase = label(self, "", 10, ACCENT)
+        self.phase.grid(row=0, column=1, sticky="e")
+        self.bar = ttk.Progressbar(self, maximum=100)
+        self.bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 3))
+        self.detail = label(self, "", 9, MUTED)
+        self.detail.grid(row=2, column=0, columnspan=2, sticky="w")
+        self.identifier = None
+
+    def begin(self, row, duration):
+        self.identifier = row.id
+        self.duration = duration
+        self.started = time.monotonic()
+        self.heading.configure(text=row.title)
+        self.report("loading", None)
+        self.clock()
+
+    def report(self, stage, percent):
+        self.last_update = time.monotonic()
+        self.bar.stop()
+        self.phase.configure(text=PROGRESS_STAGES[stage] if percent is None else f"{PROGRESS_STAGES[stage]} · {percent:g}%")
+        if percent is None:
+            self.bar.configure(mode="indeterminate")
+            self.bar.start(60)
+        else:
+            self.bar.configure(mode="determinate", value=percent)
+
+    def clock(self):
+        if not self.identifier:
+            return
+        now = time.monotonic()
+        parts = [f"{timestamp(now - self.started)} elapsed"]
+        if self.duration:
+            parts.append(f"{timestamp(self.duration)} recording")
+        if now - self.last_update >= 60:
+            parts.append(f"Last engine update {timestamp(now - self.last_update)} ago")
+        self.detail.configure(text="   ·   ".join(parts))
+
+    def finish(self):
+        self.bar.stop()
+        self.pack_forget()
+        self.identifier = None
+
+
 class App:
     def __init__(self, root, vault):
         self.root = root
         self.desktop = Desktop(vault)
         self.player = Player()
         self.rows = []
+        self.last_media_directory = None
         self.selected = None
         self.tab = "Keynotes"
         self.jobs = {}
@@ -107,7 +161,8 @@ class App:
         self.vault_name = label(footer, "", 9, MUTED)
         self.vault_name.pack(side="right")
 
-        body = tk.Frame(root, bg=BG)
+        self.progress_panel = TranscriptionPanel(root)
+        self.body = body = tk.Frame(root, bg=BG)
         body.pack(fill="both", expand=True)
         side = tk.Frame(body, bg=SIDE, width=224)
         side.pack(side="left", fill="y")
@@ -239,6 +294,8 @@ class App:
             self.reader.pack(fill="both", expand=True)
             self.reader.show(page)
             return
+        if self.progress_panel.identifier == self.selected:
+            return
         state = self.row.status
         if state in ("recording", "interrupted", "busy"):
             text = "Finish the recording to prepare a transcript."
@@ -303,24 +360,29 @@ class App:
             try:
                 value = work()
             except Exception as exc:
-                self.events.put((slot, None, str(exc), done))
+                self.events.put(partial(self.task_finished, slot, done, None, str(exc)))
             else:
-                self.events.put((slot, value, None, done))
+                self.events.put(partial(self.task_finished, slot, done, value, None))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def task_finished(self, slot, done, value, error):
+        self.jobs.pop(slot, None)
+        if slot == "work" and self.progress_panel.identifier:
+            self.progress_panel.finish()
+        if error:
+            self.notice = "Action needs attention"
+            self.refresh()
+            messagebox.showerror("Lecture Asides", error, parent=self.root)
+        else:
+            done(value)
+        self.controls()
 
     def tick(self):
         try:
             while not self.events.empty():
-                slot, value, error, done = self.events.get_nowait()
-                self.jobs.pop(slot, None)
-                if error:
-                    self.notice = "Action needs attention"
-                    self.refresh()
-                    messagebox.showerror("Lecture Asides", error, parent=self.root)
-                else:
-                    done(value)
-                self.controls()
+                self.events.get_nowait()()
+            self.progress_panel.clock()
             self.update_player()
         finally:
             self.timer = self.root.after(160, self.tick)
@@ -336,9 +398,15 @@ class App:
     def import_file(self):
         if "work" in self.jobs:
             return
-        path = filedialog.askopenfilename(parent=self.root, title="Import lecture video or audio")
-        if path:
-            self.capture_dialog(Path(path))
+        parent_xid = int(str(self.root.wm_frame()), 0)
+
+        def selected(path):
+            if path is not None:
+                self.last_media_directory = path.parent
+                self.capture_dialog(path)
+
+        self.task("work", "Choosing a lecture file…",
+                  lambda: choose_path(initial_directory=self.last_media_directory, parent_xid=parent_xid), selected)
 
     def record(self):
         if "capture" in self.jobs:
@@ -413,10 +481,27 @@ class App:
         def submit():
             use_voices = voices.get()
             win.destroy()
-            self.task("work", "Transcribing locally…", lambda: self.desktop.transcribe(identifier, use_voices),
-                      lambda _: self.finished("Transcript ready", identifier))
+            self.start_transcription(identifier, use_voices)
 
         button(frame, "Start transcription", submit, primary=True).pack(anchor="e", pady=(12, 0))
+
+    def start_transcription(self, identifier, use_voices):
+        if "work" in self.jobs:
+            return
+        panel = self.progress_panel
+        panel.begin(self.row, self.player.duration)
+        panel.pack(fill="x", before=self.body)
+        self.open_tab(self.tab)
+
+        def report(stage, percent):
+            self.events.put(partial(panel.report, stage, percent))
+
+        def completed(_):
+            elapsed = timestamp(time.monotonic() - panel.started)
+            self.finished(f"Transcript ready · {elapsed} elapsed", identifier)
+
+        self.task("work", "Transcribing on this computer…",
+                  lambda: self.desktop.transcribe(identifier, use_voices, progress=report), completed)
 
     def generate(self):
         if "work" in self.jobs:
@@ -454,12 +539,21 @@ class App:
         subprocess.Popen(["xdg-open", "obsidian://open?" + urlencode({"path": str(path)})], start_new_session=True)
 
     def choose_vault(self):
+        if self.jobs:
+            return
         if any(r.status == "recording" for r in self.rows):
             messagebox.showinfo("Recording in progress", "Stop the recording before switching vaults.", parent=self.root)
             return
-        path = filedialog.askdirectory(parent=self.root, title="Choose Obsidian vault", mustexist=True)
-        if path:
-            desktop = Desktop(Path(path))
+        parent_xid = int(str(self.root.wm_frame()), 0)
+        initial = self.desktop.library.vault
+
+        def selected(path):
+            if path is None:
+                return
+            if self.jobs or any(r.status == "recording" for r in self.rows):
+                self.notice = "Finish the current operation before switching vaults."
+                return
+            desktop = Desktop(path)
             desktop.list_lectures()
             prefs = preference_file()
             prefs.parent.mkdir(parents=True, exist_ok=True)
@@ -467,6 +561,9 @@ class App:
             self.desktop = desktop
             self.selected = None
             self.finished("Vault opened")
+
+        self.task("work", "Choosing an Obsidian vault…",
+                  lambda: choose_path(directory=True, initial_directory=initial, parent_xid=parent_xid), selected)
 
     def sync_dialog(self):
         win, frame = self.dialog("Sync reviewed notes")

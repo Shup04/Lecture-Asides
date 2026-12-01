@@ -57,7 +57,7 @@ class DesktopTests(unittest.TestCase):
     def test_option_choices_are_forwarded_per_operation(self):
         with patch.object(self.app, "_command", return_value="ok") as call:
             self.app.transcribe("lecture", diarize=False)
-            call.assert_called_once_with("transcribe", "lecture", "--no-diarize")
+            call.assert_called_once_with("transcribe", "lecture", "--no-diarize", progress=None)
             self.app.sync(include_transcripts=False)
             call.assert_called_with("sync", "run")
             self.app.sync(include_transcripts=True)

@@ -1,12 +1,42 @@
 """Desktop access to the same local vault and commands as the terminal."""
 
 from dataclasses import dataclass
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 from . import capture
 from .library import Library
+from .providers import PROGRESS_PREFIX, PROGRESS_STAGES
+
+
+def _progress_event(line):
+    if not line.startswith(PROGRESS_PREFIX):
+        return None
+    try:
+        event = json.loads(line[len(PROGRESS_PREFIX):])
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    stage = event.get("stage")
+    if not isinstance(stage, str) or stage not in PROGRESS_STAGES:
+        return None
+    percent = event.get("percent")
+    if percent is not None and (stage != "transcribing" or type(percent) not in (int, float) or not 0 <= percent <= 100):
+        return None
+    return stage, percent
+
+
+def _error_message(line):
+    if line.startswith("Lecture Asides: "):
+        return line.removeprefix("Lecture Asides: ").strip()
+    if line.startswith("Another Lecture Asides operation"):
+        return line.strip()
+    return None
 
 
 @dataclass(frozen=True)
@@ -52,20 +82,33 @@ class Desktop:
         except FileNotFoundError:
             return None
 
-    def _command(self, *args: str) -> str:
+    def _command(self, *args: str, progress=None) -> str:
         # Using the same interpreter also picks up a project venv and its optional SDK.
-        result = subprocess.run(
-            [sys.executable, "-m", "lecture_asides", "--vault", str(self.library.vault), *args],
-            cwd=Path(__file__).resolve().parent.parent,
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-        )
+        command = [sys.executable, "-m", "lecture_asides", "--vault", str(self.library.vault), *args]
+        options = dict(cwd=Path(__file__).resolve().parent.parent, stdin=subprocess.DEVNULL, text=True, errors="replace")
+        if progress is not None:
+            # Keep normal stdout separate from progress and drain stderr while the job runs.
+            with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output, subprocess.Popen(
+                command, **options, stdout=output, stderr=subprocess.PIPE,
+                env=dict(os.environ, LECTURE_ASIDES_PROGRESS="json"),
+            ) as child:
+                error = None
+                for line in child.stderr:
+                    event = _progress_event(line)
+                    if event is not None:
+                        progress(*event)
+                    elif message := _error_message(line):
+                        error = message
+                if child.wait():
+                    raise RuntimeError(error or f"Transcription failed (exit {child.returncode}).")
+                output.seek(0)
+                return output.read().strip()
+        result = subprocess.run(command, **options, capture_output=True)
         if result.returncode:
             # Dependency logs can contain transcript text. Show the CLI's final error message.
             for line in reversed(result.stderr.splitlines()):
-                if line.startswith("Lecture Asides: "):
-                    raise RuntimeError(line.removeprefix("Lecture Asides: "))
-                if line.startswith("Another Lecture Asides operation"):
-                    raise RuntimeError(line)
+                if message := _error_message(line):
+                    raise RuntimeError(message)
             raise RuntimeError(f"Lecture Asides could not complete {args[0]} (exit {result.returncode}).")
         return result.stdout.strip()
 
@@ -81,11 +124,11 @@ class Desktop:
     def stop_recording(self, identifier: str) -> str:
         return self._command("record", "stop", identifier)
 
-    def transcribe(self, identifier: str, diarize: bool = True) -> str:
+    def transcribe(self, identifier: str, diarize: bool = True, *, progress=None) -> str:
         args = ["transcribe", identifier]
         if not diarize:
             args.append("--no-diarize")
-        return self._command(*args)
+        return self._command(*args, progress=progress)
 
     def notes(self, identifier: str) -> str:
         return self._command("notes", identifier)

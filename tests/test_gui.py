@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import textwrap
 import time
 import tkinter as tk
 import unittest
@@ -32,6 +33,55 @@ class WindowTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertFalse(self.app.jobs)
         self.root.update()
+
+    def test_receives_live_stage_and_segment_progress_before_completion(self):
+        lecture = self.app.desktop.library.create("Progress test", "")
+        audio = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
+        shutil.copyfile(audio, lecture.media / "audio.mp3")
+        self.app.refresh(lecture.id)
+        panel = self.app.progress_panel
+        test_dir = self.app.desktop.library.vault.parent
+        tool = test_dir / "whisperx"
+        tool.write_text(textwrap.dedent("""\
+            #!/usr/bin/env python3
+            import json, os, sys, time
+            from pathlib import Path
+            def await_ui(name):
+                deadline = time.monotonic() + 6
+                while not (Path(os.environ['UI_GATES']) / name).exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+            print("Performing transcription...", flush=True)
+            print("Progress: 42.50%...", flush=True)
+            await_ui("speech")
+            print("Performing diarization...", flush=True)
+            await_ui("speakers")
+            out = Path(sys.argv[sys.argv.index("--output_dir") + 1]) / "audio.json"
+            out.write_text(json.dumps({"segments": [{"start": 0, "end": 2, "speaker": "A", "text": "Welcome"}]}))
+        """))
+        tool.chmod(0o755)
+        with patch.dict(os.environ, PATH=f"{test_dir}:{os.environ['PATH']}", UI_GATES=str(test_dir)):
+            self.app.start_transcription(lecture.id, True)
+            try:
+                for expected, gate in [("42.5%", "speech"), ("Distinguishing speakers", "speakers")]:
+                    deadline = time.monotonic() + 4
+                    while expected not in panel.phase.cget("text") and time.monotonic() < deadline:
+                        self.root.update()
+                        time.sleep(0.02)
+                    self.assertIn(expected, panel.phase.cget("text"))
+                    self.assertTrue(panel.winfo_ismapped())
+                    if gate == "speech":
+                        self.assertEqual(float(panel.bar["value"]), 42.5)
+                    else:
+                        self.assertEqual(str(panel.bar["mode"]), "indeterminate")
+                    self.assertIn("elapsed", panel.detail.cget("text"))
+                    (test_dir / gate).touch()
+            finally:
+                for gate in ("speech", "speakers"):
+                    (test_dir / gate).touch()
+                self.wait_for_jobs()
+        self.assertFalse(panel.winfo_ismapped())
+        self.assertIn("Transcript ready", self.app.status.cget("text"))
+        self.assertIn("Welcome", self.app.reader.text.get("1.0", "end"))
 
     def test_sample_navigation_and_audio(self):
         self.app.sample()
@@ -75,8 +125,9 @@ class WindowTest(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
         if not shutil.which("ffmpeg"):
             self.skipTest("FFmpeg unavailable")
-        with patch("lecture_asides.gui.filedialog.askopenfilename", return_value=str(source)):
+        with patch("lecture_asides.gui.choose_path", return_value=source):
             self.app.import_btn.invoke()
+            self.wait_for_jobs()
         form, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
         panel, = form.winfo_children()
         submit, = [w for w in panel.winfo_children() if isinstance(w, tk.Button)]
