@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from lecture_asides.__main__ import main
-from lecture_asides.library import Library
+from lecture_asides.library import Library, lock
 
 
 class LectureWorkflowTest(unittest.TestCase):
@@ -59,6 +59,93 @@ class LectureWorkflowTest(unittest.TestCase):
             self.assertEqual(self.cli("record", "start", "--title", "Second capture"), 1)
             start.assert_not_called()
         self.assertEqual(len(Library(self.vault).lectures()), 1)
+
+    def test_transcript_trash_keeps_recording_notes_and_exact_edited_exports(self):
+        lecture = self.lecture
+        audio = lecture.media / "audio.mp3"
+        audio.write_bytes(b"saved audio")
+        with patch("lecture_asides.providers.transcribe", return_value=self.segments) as speech, \
+             patch("lecture_asides.providers.extract_notes", return_value=self.analysis) as ai:
+            self.assertEqual(self.cli("transcribe", lecture.id), 0)
+            self.assertEqual(self.cli("notes", lecture.id), 0)
+            export = self.vault / "Transcripts" / f"{lecture.id}.md"
+            edited = export.read_bytes() + b"\r\nPersonal correction\r\n"
+            export.write_bytes(edited)
+            self.assertEqual(self.cli("notes", lecture.id), 0)
+            assets = [lecture.state / name for name in ("transcript.json", "analysis.json", "Transcripts.sha256",
+                                                         "Transcripts.generated.md")] + [export]
+            saved = {path: path.read_bytes() for path in assets}
+            preserved = [self.vault / folder / f"{lecture.id}.md" for folder in ("Notes", "Keynotes")] + [audio]
+            retained = {path: path.read_bytes() for path in preserved}
+            with lock(lecture.state):
+                self.assertEqual(self.cli("delete-transcript", lecture.id), 1)
+            self.assertEqual(self.cli("delete-transcript", lecture.id), 0)
+            self.assertTrue(lecture.has_deleted_transcript)
+            self.assertFalse(any(path.exists() for path in saved))
+            self.assertEqual({path: path.read_bytes() for path in preserved}, retained)
+            self.assertEqual(self.cli("notes", lecture.id), 1)
+            self.assertEqual(self.cli("transcribe", lecture.id), 1)
+            speech.assert_called_once()
+            ai.assert_called_once()
+            self.assertEqual(self.cli("restore-transcript", lecture.id), 0)
+        self.assertFalse(lecture.has_deleted_transcript)
+        self.assertEqual({path: path.read_bytes() for path in assets}, saved)
+
+    def test_partial_deletion_can_restore_and_conflicting_markdown_is_protected(self):
+        lecture = self.lecture
+        cache = lecture.state / "transcript.json"
+        cache.write_bytes(b"[]")
+        export = self.vault / "Transcripts" / f"{lecture.id}.md"
+        export.write_bytes(b"original")
+        unlink = Path.unlink
+
+        def interrupt(path, *args, **kwargs):
+            if path == export:
+                raise OSError("simulated interruption")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", interrupt):
+            self.assertEqual(self.cli("delete-transcript", lecture.id), 1)
+        self.assertTrue(lecture.has_deleted_transcript)
+        self.assertFalse(cache.exists())
+        self.assertEqual(export.read_bytes(), b"original")
+        self.assertEqual(self.cli("restore-transcript", lecture.id), 0)
+        self.assertEqual(cache.read_bytes(), b"[]")
+        self.assertEqual(self.cli("delete-transcript", lecture.id), 0)
+        export.write_bytes(b"an edit from another device")
+        for operation in ("restore-transcript", "delete-transcript"):
+            self.assertEqual(self.cli(operation, lecture.id), 1)
+            self.assertEqual(export.read_bytes(), b"an edit from another device")
+            self.assertFalse(cache.exists())
+            self.assertTrue(lecture.has_deleted_transcript)
+        export.rename(export.with_suffix(".recovered"))
+        self.assertEqual(self.cli("restore-transcript", lecture.id), 0)
+        self.assertEqual(export.read_bytes(), b"original")
+
+    def test_delete_refuses_links_and_restores_markdown_only_transcripts(self):
+        lecture = self.lecture
+        export = self.vault / "Transcripts" / f"{lecture.id}.md"
+        outside = self.vault.parent / "another.md"
+        outside.write_text("separate file")
+        export.symlink_to(outside)
+        self.assertEqual(self.cli("delete-transcript", lecture.id), 1)
+        self.assertTrue(export.is_symlink())
+        self.assertFalse(lecture.has_deleted_transcript)
+        export.unlink()
+        export.write_text("Markdown-only transcript")
+        self.assertEqual(self.cli("delete-transcript", lecture.id), 0)
+        self.assertEqual(self.cli("restore-transcript", lecture.id), 0)
+        self.assertEqual(export.read_text(), "Markdown-only transcript")
+
+    def test_damaged_archive_does_not_touch_an_active_page(self):
+        archive = self.lecture.state / "deleted-transcript.zip"
+        archive.write_bytes(b"incomplete archive")
+        export = self.vault / "Transcripts" / f"{self.lecture.id}.md"
+        export.write_bytes(b"recoverable page")
+        for operation in ("delete-transcript", "restore-transcript"):
+            self.assertEqual(self.cli(operation, self.lecture.id), 1)
+            self.assertEqual(export.read_bytes(), b"recoverable page")
+            self.assertEqual(archive.read_bytes(), b"incomplete archive")
 
     def test_failed_import_discards_only_new_empty_entry(self):
         source = self.vault / "class.mp4"

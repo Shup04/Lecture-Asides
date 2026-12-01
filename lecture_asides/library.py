@@ -15,7 +15,7 @@ from uuid import uuid4
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 
-def atomic_write(path, content):
+def atomic_write(path, content, *, replace=True):
     """Expose either the complete old file or complete new file."""
     with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
         temporary = Path(handle.name)
@@ -24,7 +24,10 @@ def atomic_write(path, content):
             handle.flush()
             os.fsync(handle.fileno())
             handle.close()
-            temporary.replace(path)
+            if replace:
+                temporary.replace(path)
+            else:
+                os.link(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -168,8 +171,12 @@ class Lecture:
         if not self.has_deleted_transcript:
             raise ValueError("This lecture has no deleted transcript to restore.")
         for name, data in self._archived_contents(files).items():
-            if not files[name].exists():
-                atomic_write(files[name], data)
+            path = files[name]
+            try:
+                atomic_write(path, data, replace=False)
+            except FileExistsError:
+                if path.is_symlink() or path.read_bytes() != data:
+                    raise ValueError(f"A different file exists at {path}. Move it aside and retry.") from None
         self._transcript_trash.unlink()
 
     def export(self, folder, content):
