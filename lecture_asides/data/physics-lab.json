@@ -1,0 +1,106 @@
+{
+  "segments": [
+    {
+      "id": "s0001",
+      "start": 0.0,
+      "end": 11.175,
+      "speaker": "Speaker 1",
+      "text": "Today we'll use a pendulum to study measurement error. In your lab report, show the uncertainty calculation for the first trial. For the other trials, just give me the results in a table."
+    },
+    {
+      "id": "s0002",
+      "start": 11.355,
+      "end": 15.386,
+      "speaker": "Speaker 2",
+      "text": "I'm in your afternoon section. Is our report due on Friday too?"
+    },
+    {
+      "id": "s0003",
+      "start": 15.566,
+      "end": 23.037,
+      "speaker": "Speaker 1",
+      "text": "Friday is for the morning section. The afternoon section has until Monday at noon. I'll post that change after class."
+    },
+    {
+      "id": "s0004",
+      "start": 23.217,
+      "end": 30.952,
+      "speaker": "Speaker 1",
+      "text": "One more thing about the quiz. I'll give you the formula. What I want you to explain is how measurement error affects your result."
+    }
+  ],
+  "analysis": {
+    "notes": [
+      {
+        "heading": "Measuring uncertainty with a pendulum",
+        "points": [
+          {
+            "text": "The lab uses a pendulum to study measurement error. Show the uncertainty calculation for the first trial and put the remaining results in a table.",
+            "evidence": [
+              "s0001"
+            ]
+          },
+          {
+            "text": "Be ready to explain how measurement error affects a result. The instructor will supply the formula on the quiz.",
+            "evidence": [
+              "s0004"
+            ]
+          }
+        ]
+      },
+      {
+        "heading": "Section deadlines",
+        "points": [
+          {
+            "text": "The two lab sections have different deadlines. Friday applies to the morning section. The afternoon section submits by Monday at noon.",
+            "evidence": [
+              "s0002",
+              "s0003"
+            ]
+          }
+        ]
+      }
+    ],
+    "keynotes": [
+      {
+        "kind": "deadline",
+        "text": "Submit by Monday at noon if you are in the afternoon section. Friday applies to the morning section.",
+        "evidence": [
+          "s0002",
+          "s0003"
+        ]
+      },
+      {
+        "kind": "grading",
+        "text": "Show the uncertainty calculation for the first trial. The other trials need only a results table.",
+        "evidence": [
+          "s0001"
+        ]
+      },
+      {
+        "kind": "exam",
+        "text": "The quiz supplies the formula. Practise explaining how measurement error affects the result.",
+        "evidence": [
+          "s0004"
+        ]
+      }
+    ],
+    "roles": [
+      {
+        "speaker": "Speaker 1",
+        "role": "instructor",
+        "evidence": [
+          "s0001",
+          "s0004"
+        ]
+      },
+      {
+        "speaker": "Speaker 2",
+        "role": "student",
+        "evidence": [
+          "s0002"
+        ]
+      }
+    ]
+  }
+}
