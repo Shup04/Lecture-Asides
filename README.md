@@ -1,13 +1,109 @@
 # Lecture Asides
 
-A planned Obsidian command to catch remarks that change what to study or submit. After class, it would add a short list of grading hints, exceptions, common mistakes, and corrections to a lecture note. Each finding would include a short transcript quote and a timestamp you can click to replay the audio.
+Record a lecture on a Linux laptop or import an existing video. Lecture Asides creates an Obsidian transcript with speaker turns, full topic notes, and a short list of remarks that change what to study or submit. A keynote about an exam, deadline, or grading exception includes transcript excerpts and links back to the conversation.
 
-## Starting point
+The program runs locally. WhisperX transcribes and distinguishes voices on the computer. Running the optional `notes` command sends the transcript text, anonymous speaker labels, and segment IDs to OpenAI. Recording, transcription, note generation, and Git sync are separate commands. Check your course's recording and external-processing permissions before using either feature in class.
 
-Use Lecture Companion to record the laptop microphone and transcribe locally with whisper.cpp. Its plugin API exposes `transcript(path)`, which returns text and a start time for each segment. The extension can give segments IDs, ask the OpenAI API to identify consequential remarks across the lecture, then use the cited IDs to look up the original quotes and timestamps. If “this one is on the exam” refers to something on the board, the note should flag that moment for review. [Lecture Companion and its integration API](https://github.com/TonyPeonio/obsidian-lecture-companion#api-for-other-plugins)
+## Start on EndeavourOS
 
-## First experiment
+The base CLI needs Python 3.11+, FFmpeg with `ffprobe`, and a PulseAudio or PipeWire-Pulse input for microphone recording. The graphical file picker uses the optional Tk package. For a quick start from this checkout, `python3 -m lecture_asides --help` works with the standard library. The following commands install the CLI and its optional OpenAI client in a project environment.
 
-Record a ten-minute mock lecture from across the room. Include a quietly mentioned grading exception, a student's guess about the deadline, and the instructor's later correction. Check whether you can find the exception and verify the corrected deadline against the recording in under two minutes.
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[notes]'
+lecture-asides init
+```
 
-For real classes, check permission to record and permission to send transcript text to an external service separately. Keep classroom audio and transcripts in the local vault. GitHub can hold the extension, prompts, and synthetic examples.
+Open `~/Documents/Lecture Asides` in Obsidian using **Open folder as vault**. To use another vault, set `LECTURE_ASIDES_VAULT` or put `--vault "/path/to/vault"` before the command. Use a dedicated vault if you plan to sync lecture notes.
+
+## Capture a lecture
+
+Start the recorder before class and stop it afterward. Once start prints a lecture ID, the recorder runs independently of the terminal.
+
+```sh
+lecture-asides record start --course Physics --title "Lab uncertainties"
+lecture-asides record status
+lecture-asides record stop
+lecture-asides list
+```
+
+Use `pactl list short sources` to see the microphone source names, then pass `--device SOURCE` to `record start` if the default input is wrong. Closing a terminal works. System sleep interrupts capture. After a crash, `record status` identifies interrupted recordings and `record stop ID` attempts to finalize usable audio.
+
+For an existing recording, pick a file or pass its path. The importer extracts the first audio track into a local MP3 and keeps the original file. This works in a terminal without opening Obsidian.
+
+```sh
+lecture-asides import --course Physics
+lecture-asides import "$HOME/Videos/week-2.mp4" --course Physics --title "Error propagation"
+```
+
+## Transcribe and distinguish speakers
+
+Install WhisperX in its own environment so its ML dependencies can use a supported Python. With `uv` installed, create the tool environment and check the command.
+
+```sh
+uv tool install --python 3.12 whisperx
+whisperx --help
+```
+
+Make sure `whisperx` is on PATH in the terminal that launches Lecture Asides. For speaker separation, accept access to the **pyannote Community-1** model on Hugging Face and authenticate on the laptop. The Hugging Face CLI's `hf auth login` (also available via `uvx --from huggingface-hub hf auth login`) stores the credential locally. Initial model downloads need network access and disk space. The app uses CPU/int8 and the Whisper `small` model by default. Set `LECTURE_ASIDES_ASR_MODEL` to another supported model name or local model path when needed. [WhisperX setup](https://github.com/m-bain/whisperX) · [Community-1 access and limitations](https://huggingface.co/pyannote/speaker-diarization-community-1)
+
+Replace `LECTURE_ID` with the ID printed by capture or import.
+
+```sh
+lecture-asides transcribe LECTURE_ID
+```
+
+The transcript assigns labels such as **Speaker 1** across that recording. Overlapping voices or a distant laptop microphone can lead to merged or misplaced turns. To produce a plain transcript without the gated diarization model, use `transcribe LECTURE_ID --no-diarize` on the first run. Repeating the command reuses the saved transcript. To try different model or speaker settings later while preserving existing citations, import the lecture's saved MP3 as a new lecture.
+
+## Generate and review notes
+
+Once `OPENAI_API_KEY` is available in the local environment, generate notes for the saved transcript.
+
+```sh
+lecture-asides notes LECTURE_ID
+```
+
+This is the paid API step. It uses `gpt-5.4-mini` by default. Set `LECTURE_ASIDES_NOTES_MODEL` to change to another Responses API model that supports Structured Outputs. The whole transcript goes in one request, so later corrections can qualify earlier statements. The selected model's context limit applies. A failed request leaves the transcript available to retry. A successful response is cached locally. [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+| Vault directory | What you get |
+| --- | --- |
+| `Transcripts/` | Full timestamped speaker turns and an embedded audio player. After analysis, any tentative instructor/student roles have evidence links. |
+| `Notes/` | Detailed topic notes with transcript links for each point. |
+| `Keynotes/` | Consequential remarks such as exam scope, assignment exceptions, corrected deadlines, or moments to check against a slide. |
+| `Recordings/` | The local audio for playback and reprocessing. |
+| `.lecture-asides/` | Local processing state and cached results for retries. |
+
+A note citation opens the cited transcript paragraph in Obsidian. The optional **Audio Timestamp Player** community plugin also lets you click a transcript timestamp to seek the recording. Speaker roles and summaries are inferences. Replay ambiguous statements before relying on an assessment detail. You can edit the Markdown. If a later export would replace your edits, the app keeps them and prints the location of a separate generated draft. [Audio Timestamp Player](https://community.obsidian.md/plugins/audio-timestamp-player)
+
+## Optional private GitHub sync
+
+The **source repository** contains this program. The **vault repository** is a separate private repository you select. GitHub Free supports private repositories. Each sync fetches, merges, and pushes Markdown when you run it. Local copies are usable offline. The remote provides a recoverable version history for the files you include. Keep a separate backup of recordings if you want to recover them as well. [GitHub plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans#github-free)
+
+1. Create an empty private repository for notes on GitHub, with no initial README. Set a Git author identity on both machines and authenticate the GitHub CLI with `gh auth login`. Git also needs push access via SSH or HTTPS.
+2. On the first device, connect the vault to the exact clone URL and explicitly sync after reviewing the notes.
+
+   ```sh
+   lecture-asides sync init --remote git@github.com:YOUR-ACCOUNT/lecture-notes.git
+   lecture-asides sync run
+   ```
+
+3. On the other device, clone the same main branch to an empty vault location, then bind it to the same remote. Point Obsidian and Lecture Asides at that folder.
+
+   ```sh
+   git clone --branch main git@github.com:YOUR-ACCOUNT/lecture-notes.git "$HOME/Documents/Lecture Asides"
+   lecture-asides sync init --remote git@github.com:YOUR-ACCOUNT/lecture-notes.git
+   lecture-asides sync run
+   ```
+
+By default the sync includes Markdown under `Notes/` and `Keynotes/`, including the quoted excerpts in keynotes. Use `sync run --include-transcripts` on both devices if the full transcripts should travel too. Once published, prior versions remain in Git history. Playback needs the recording on that device. Audio, AI caches, credentials and Obsidian settings are outside the sync scope. Same-file merge conflicts stop the sync and preserve the local commit for resolution. For an offline trial the sync also accepts an absolute path to a local bare Git repository.
+
+## First classroom trial
+
+Use a ten-minute mock lecture with two voices. Include a quietly mentioned grading exception, a student's guess about the deadline, and a later correction from the instructor. Record from across the room. See whether the transcript separates the speakers and whether you can confirm the final deadline from Keynotes in under two minutes.
+
+The automated checks use synthetic media, local Git remotes and stand-ins for model inference. Run them from the checkout.
+
+```sh
+python3 -m unittest discover -s tests -v
+```
