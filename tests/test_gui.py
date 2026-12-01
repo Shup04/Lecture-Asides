@@ -161,6 +161,31 @@ class WindowTest(unittest.TestCase):
         dialogs[0].destroy()
         self.assertFalse(self.app.rows)
 
+    def test_delete_keeps_notes_and_restore_reconnects_citation(self):
+        self.app.sample()
+        self.wait_for_jobs()
+        self.app.open_tab("Transcripts")
+        transcript = self.app.reader.text.get("1.0", "end")
+        with patch("lecture_asides.gui.messagebox.askyesno", side_effect=[False, True]):
+            self.app.transcript_action.invoke()
+            self.assertFalse(self.app.jobs)
+            self.assertEqual(self.app.transcript_action.cget("text"), "Delete transcript…")
+            self.app.transcript_action.invoke()
+        self.wait_for_jobs()
+        self.assertEqual(self.app.transcript_action.cget("text"), "Restore transcript")
+        self.assertEqual(self.app.obsidian_button.cget("state"), "disabled")
+        self.app.open_tab("Keynotes")
+        self.assertEqual(self.app.obsidian_button.cget("state"), "normal")
+        self.assertIn("Monday", self.app.reader.text.get("1.0", "end"))
+        _, _, cite, segment = self.app.reader.links[0]
+        cite(segment)
+        self.assertEqual(self.app.tab, "Transcripts")
+        self.app.transcript_action.invoke()
+        self.wait_for_jobs()
+        self.assertEqual(self.app.reader.text.get("1.0", "end"), transcript)
+        self.app.jump_to(segment)
+        self.assertTrue(self.app.reader.text.tag_ranges("target"))
+
     def test_import_and_setup_for_real_audio(self):
         source = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
         if not shutil.which("ffmpeg"):

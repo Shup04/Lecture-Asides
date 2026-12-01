@@ -13,8 +13,8 @@ import threading
 import time
 import tkinter as tk
 from tkinter import font, messagebox, ttk
-from urllib.parse import urlencode
 
+from . import obsidian
 from .chooser import choose_path
 from .demo import load_demo
 from .desktop import Desktop, TranscriptionCancelled
@@ -239,6 +239,7 @@ class App:
             child.destroy()
         self.reader = None
         self.play_btn = None
+        self.transcript_action = None
         self.tabs = {}
         if not row:
             self._welcome()
@@ -273,6 +274,8 @@ class App:
             tab = button(tabs, name, lambda f=folder: self.open_tab(f), flat=True)
             tab.pack(side="left", padx=(0, 4))
             self.tabs[folder] = tab
+        self.obsidian_button = button(tabs, "Open in Obsidian", self.obsidian)
+        self.obsidian_button.pack(side="right")
         tk.Frame(self.main, bg=BORDER, height=1).pack(fill="x")
         self.content = tk.Frame(self.main, bg=BG)
         self.content.pack(fill="both", expand=True)
@@ -301,7 +304,23 @@ class App:
         for child in self.content.winfo_children():
             child.destroy()
         self.reader = None
+        self.transcript_action = None
         page = self.desktop.read_page(self.selected, folder)
+        in_trash = self.row.has_deleted_transcript
+        can_open = page is not None and not (folder == "Transcripts" and in_trash)
+        self.obsidian_button.configure(state="normal" if can_open else "disabled")
+        if folder == "Transcripts" and not in_trash and (page is not None or self.row.has_transcript):
+            self.transcript_action = button(self.content, "Delete transcript…", self.delete_transcript, flat=True)
+            self.transcript_action.pack(side="bottom", anchor="e", pady=(3, 0))
+            self.transcript_action.configure(state="disabled" if "work" in self.jobs else "normal")
+        if in_trash and (folder == "Transcripts" or page is None):
+            prompt = label(self.content, "This transcript is in the local trash. Restore it to follow citations again.", 12, MUTED)
+            prompt.configure(wraplength=390)
+            prompt.pack(anchor="w", pady=(22, 10))
+            self.transcript_action = button(self.content, "Restore transcript", self.restore_transcript, primary=True)
+            self.transcript_action.pack(anchor="w")
+            self.transcript_action.configure(state="disabled" if "work" in self.jobs else "normal")
+            return
         if page is not None:
             family = font.nametofont("TkDefaultFont").actual("family")
             self.reader = Reader(self.content, play_at=self.play_at, jump_to=self.jump_to, font_family=family)
@@ -362,6 +381,8 @@ class App:
                                   state="disabled" if "capture" in self.jobs else "normal")
         self.import_btn.configure(state="disabled" if "work" in self.jobs else "normal")
         self.sample_btn.configure(state="disabled" if "work" in self.jobs else "normal")
+        if self.transcript_action is not None:
+            self.transcript_action.configure(state="disabled" if "work" in self.jobs else "normal")
         self.status.configure(text=next(reversed(self.jobs.values())) if self.jobs else self.notice)
 
     def task(self, slot, message, work, done):
@@ -552,12 +573,38 @@ class App:
         self.tab = "Keynotes"
         self.finished("Notes ready", identifier)
 
+    def delete_transcript(self):
+        if "work" in self.jobs or self.row is None:
+            return
+        row = self.row
+        if messagebox.askyesno(
+            "Delete transcript?", f'Move the transcript for “{row.title}” to the local trash?\n\n'
+            "You can restore it here. Your recording and notes stay available. "
+            "Links to transcript passages will work again after you restore it.",
+            parent=self.root, default="no",
+        ):
+            self.task("work", "Moving transcript to trash…", lambda: self.desktop.delete_transcript(row.id),
+                      lambda _: self.finished("Transcript moved to trash", row.id))
+
+    def restore_transcript(self):
+        if "work" in self.jobs or self.row is None:
+            return
+        identifier = self.selected
+        self.task("work", "Restoring transcript…", lambda: self.desktop.restore_transcript(identifier),
+                  lambda _: self.transcript_restored(identifier))
+
+    def transcript_restored(self, identifier):
+        self.tab = "Transcripts"
+        self.finished("Transcript restored", identifier)
+
     def vault_menu(self):
         menu = tk.Menu(self.root, tearoff=False)
         menu.add_command(label="Open vault folder", command=self.open_folder)
+        page_state = "normal" if self.reader is not None else "disabled"
         menu.add_command(label="Open lecture in Obsidian", command=self.obsidian,
-                         state="normal" if self.selected and self.desktop.read_page(self.selected, self.tab) else "disabled")
-        menu.add_command(label="Choose vault…", command=self.choose_vault, state="disabled" if self.jobs else "normal")
+                         state=page_state)
+        menu.add_command(label="Copy Obsidian link", command=self.copy_obsidian_link, state=page_state)
+        menu.add_command(label="Choose Obsidian vault…", command=self.choose_vault, state="disabled" if self.jobs else "normal")
         menu.add_separator()
         menu.add_command(label="Git sync…", command=self.sync_dialog, state="disabled" if self.jobs else "normal")
         menu.tk_popup(self.vault_btn.winfo_rootx(), self.vault_btn.winfo_rooty())
@@ -566,9 +613,39 @@ class App:
         self.desktop.library.initialize()
         subprocess.Popen(["xdg-open", str(self.desktop.library.vault)], start_new_session=True)
 
+    def current_page_uri(self, *, portable=False):
+        path = self.desktop.page_path(self.selected, self.tab)
+        return obsidian.page_uri(self.desktop.library.vault, path, portable=portable)
+
     def obsidian(self):
-        path = self.desktop.library.vault / self.tab / f"{self.selected}.md"
-        subprocess.Popen(["xdg-open", "obsidian://open?" + urlencode({"path": str(path)})], start_new_session=True)
+        vault = self.desktop.library.vault
+        try:
+            opener = obsidian.launch(self.current_page_uri())
+        except (OSError, RuntimeError, ValueError) as exc:
+            messagebox.showerror("Open in Obsidian", str(exc), parent=self.root)
+            return
+
+        def check_launch():
+            if opener.wait():
+                message = ("The desktop could not open this link. Install Obsidian with its obsidian:// "
+                           f"link handler, then open this folder as a vault:\n\n{vault}")
+                self.events.put(partial(messagebox.showerror, "Open in Obsidian", message, parent=self.root))
+
+        if not (vault / ".obsidian").is_dir():
+            self.notice = f"First use in Obsidian? Choose Open folder as vault and select {vault}."
+            self.controls()
+        threading.Thread(target=check_launch, daemon=True).start()
+
+    def copy_obsidian_link(self):
+        try:
+            uri = self.current_page_uri(portable=True)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(uri)
+        except (OSError, ValueError, tk.TclError) as exc:
+            messagebox.showerror("Copy Obsidian link", str(exc), parent=self.root)
+            return
+        self.notice = f"Copied Obsidian link to {TABS[self.tab].lower()}"
+        self.controls()
 
     def choose_vault(self):
         if self.jobs:

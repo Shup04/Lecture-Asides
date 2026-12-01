@@ -86,6 +86,7 @@ class LectureRow:
     status: str
     has_transcript: bool
     has_notes: bool
+    has_deleted_transcript: bool
 
 
 class Desktop:
@@ -104,17 +105,23 @@ class Desktop:
             meta = lecture.metadata
             rows.append(LectureRow(
                 lecture.id, meta["title"], meta["course"], meta["created"][:10], status,
-                (lecture.state / "transcript.json").is_file(), (lecture.state / "analysis.json").is_file(),
+                (lecture.state / "transcript.json").is_file(),
+                (lecture.state / "analysis.json").is_file() or (self.library.vault / "Keynotes" / f"{lecture.id}.md").is_file(),
+                lecture.has_deleted_transcript,
             ))
         return rows
 
-    def read_page(self, identifier: str, folder: str) -> str | None:
+    def page_path(self, identifier: str, folder: str) -> Path:
         if folder not in ("Transcripts", "Notes", "Keynotes"):
             raise ValueError(f"Unknown lecture page: {folder}")
         lecture = self.library.open(identifier)
         path = self.library.vault / folder / f"{lecture.id}.md"
         if path.parent.is_symlink() or path.is_symlink():
             raise ValueError(f"Unexpected link in exported notes: {path}")
+        return path
+
+    def read_page(self, identifier: str, folder: str) -> str | None:
+        path = self.page_path(identifier, folder)
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -171,6 +178,12 @@ class Desktop:
 
     def notes(self, identifier: str) -> str:
         return self._command("notes", identifier)
+
+    def delete_transcript(self, identifier: str) -> str:
+        return self._command("delete-transcript", identifier)
+
+    def restore_transcript(self, identifier: str) -> str:
+        return self._command("restore-transcript", identifier)
 
     def init_sync(self, remote: str) -> str:
         return self._command("sync", "init", f"--remote={remote}")

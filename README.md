@@ -25,6 +25,8 @@ lecture-asides init
 
 Open `~/Documents/Lecture Asides` in Obsidian using **Open folder as vault**. To use another vault, set `LECTURE_ASIDES_VAULT` or put `--vault "/path/to/vault"` before the command. Use a dedicated vault if you plan to sync lecture notes.
 
+In the desktop app, **Vault options → Choose Obsidian vault…** selects an existing vault. Open a transcript, full notes, or keynotes and choose **Open in Obsidian** to jump to that exact page. **Vault options → Copy Obsidian link** copies a link you can paste into a study plan. On a second device the link works when Obsidian has a vault with the same name and the page has been synced there.
+
 ## Capture a lecture
 
 Start the recorder before class and stop it afterward. Once start prints a lecture ID, the recorder runs independently of the terminal.
@@ -65,6 +67,8 @@ lecture-asides transcribe LECTURE_ID
 During processing the app shows elapsed time, recording length, and the current stage. The speech-recognition percentage counts processed speech segments. Model preparation, word alignment, and speaker identification use an activity bar because the engine supplies no reliable completion percentage for those stages. After a minute without a new engine report, the panel also shows the age of the last update. Completion shows the total elapsed time for your run. First-use model downloads, CPU speed, and speaker separation all affect total time.
 
 Choose **Cancel transcription** to stop the current attempt. The app keeps the recording so you can select **Transcribe…** again. Closing the window during transcription lets you stop the attempt and exit. For a faster retry, clear **Distinguish speakers** to skip word alignment and speaker identification.
+
+In **Transcript**, **Delete transcript…** moves the saved transcript and any edits into this lecture’s local trash. You can keep reading full notes and keynotes and playing the recording. Choose **Restore transcript** on the same tab to bring back the page at its original location and reconnect its citations. The CLI equivalents are `lecture-asides delete-transcript LECTURE_ID` and `lecture-asides restore-transcript LECTURE_ID`. If you previously synced a transcript, an explicit sync including transcripts also syncs its removal. Earlier Git revisions still contain it.
 
 The transcript assigns labels such as **Speaker 1** across that recording. Overlapping voices or a distant laptop microphone can lead to merged or misplaced turns. To produce a plain transcript without the gated diarization model, use `transcribe LECTURE_ID --no-diarize` on the first run. Repeating the command reuses the saved transcript. To try different model or speaker settings later while preserving existing citations, import the lecture's saved MP3 as a new lecture.
 
