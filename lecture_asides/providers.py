@@ -4,10 +4,59 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
-import sys
 import tempfile
+
+
+PROGRESS_PREFIX = "LECTURE_PROGRESS "
+PROGRESS_STAGES = {
+    "loading": "Preparing models and audio",
+    "transcribing": "Transcribing speech",
+    "aligning": "Aligning words with audio",
+    "diarizing": "Distinguishing speakers",
+    "saving": "Saving transcript",
+}
+_PHASES = {
+    "Performing transcription...": "transcribing",
+    "Performing alignment...": "aligning",
+    "Performing diarization...": "diarizing",
+}
+_PERCENT = re.compile(r"Progress:\s*(\d{1,3}(?:\.\d+)?)%\.*")
+
+
+def _run_whisperx(command, report, diarize):
+    """Read the child's output continuously, forwarding only known stage markers and numbers."""
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYANNOTE_METRICS_ENABLED="0")
+    stage = "loading"
+    last_percent = None
+    report(stage, None)
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          encoding="utf-8", errors="replace") as proc:
+        try:
+            for raw in proc.stdout:
+                line = raw.strip()
+                message = line.partition(" - whisperx.transcribe - INFO - ")[2] or line
+                next_stage = _PHASES.get(message)
+                if next_stage and next_stage != stage:
+                    stage = next_stage
+                    report(stage, None)
+                elif stage == "transcribing" and (match := _PERCENT.fullmatch(line)):
+                    percent = float(match[1])
+                    if percent <= 100 and (last_percent is None or percent > last_percent):
+                        report(stage, percent)
+                        last_percent = percent
+                    if percent == 100 and diarize:
+                        # The next model may take time to load before its first log line.
+                        stage = "aligning"
+                        report(stage, None)
+                # WhisperX prints alignment percentages while preprocessing segments.
+                # The expensive alignment and speaker matching passes have no CLI counter.
+            return proc.wait()
+        except BaseException:
+            proc.terminate()
+            raise
 
 
 def _seconds(value):
@@ -56,7 +105,7 @@ def _turns(segment, diarize):
             for (i, t1, speaker), (j, t2, _) in zip(cuts, cuts[1:])]
 
 
-def transcribe(media: Path, *, diarize=True) -> list[dict]:
+def transcribe(media: Path, *, diarize=True, on_progress=None) -> list[dict]:
     """Run WhisperX once per lecture, so voice labels have recording-wide scope."""
     executable = shutil.which("whisperx")
     if executable is None:
@@ -67,14 +116,13 @@ def transcribe(media: Path, *, diarize=True) -> list[dict]:
             executable, str(media), "--output_dir", output, "--output_format", "json",
             "--model", os.environ.get("LECTURE_ASIDES_ASR_MODEL", "small"),
             "--device", "cpu", "--compute_type", "int8", "--batch_size", "4",
-            "--vad_method", "silero", "--verbose", "False",
+            "--vad_method", "silero", "--verbose", "False", "--log-level", "info", "--print_progress", "True",
             "--diarize" if diarize else "--no_align",
         ]
-        env = dict(os.environ, PYANNOTE_METRICS_ENABLED="0")
-        result = subprocess.run(command, env=env, stdout=sys.stderr)
-        if result.returncode:
+        status = _run_whisperx(command, on_progress or (lambda stage, percent: None), diarize)
+        if status:
             hint = " Check access to the pyannote Community-1 model or use plain transcription." if diarize else ""
-            raise RuntimeError(f"WhisperX exited with code {result.returncode}.{hint}")
+            raise RuntimeError(f"WhisperX exited with code {status}.{hint}")
         result_file = Path(output, media.stem + ".json")
         if not result_file.is_file():
             raise RuntimeError("WhisperX did not produce the expected transcript JSON.")

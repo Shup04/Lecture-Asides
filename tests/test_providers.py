@@ -1,11 +1,15 @@
 import json
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from lecture_asides.providers import extract_notes, transcribe
+from lecture_asides.__main__ import report_transcription
 
 
 SOURCE = [
@@ -25,20 +29,75 @@ def analysis():
 
 class TranscriptionTests(unittest.TestCase):
     def whisperx(self, raw, *, diarize=True):
-        def run(command, **kwargs):
+        def run(command, report, separate_speakers):
             self.assertEqual("--diarize" in command, diarize)
             self.assertEqual("--no_align" in command, not diarize)
+            self.assertEqual(separate_speakers, diarize)
             self.assertNotIn("--hf_token", command)
             output_dir = Path(command[command.index("--output_dir") + 1])
             (output_dir / "lecture 1.json").write_text(json.dumps({"segments": raw}))
-            return SimpleNamespace(returncode=0)
+            return 0
 
         with tempfile.TemporaryDirectory() as tmp:
             media = Path(tmp, "lecture 1.ogg")
             media.touch()
             with patch("lecture_asides.providers.shutil.which", return_value="/bin/whisperx"), \
-                 patch("lecture_asides.providers.subprocess.run", side_effect=run):
+                 patch("lecture_asides.providers._run_whisperx", side_effect=run):
                 return transcribe(media, diarize=diarize)
+
+    def test_live_progress_reports_segment_coverage_then_untimed_stages(self):
+        # The child waits for the first progress callback: parsing a buffer at process
+        # exit or failing to flush child stdout would make this test time out.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            acknowledge = root / "progress-received"
+            engine = root / "whisperx"
+            engine.write_text(f"""#!{sys.executable}
+import json, sys, time
+from pathlib import Path
+assert sys.argv[sys.argv.index('--print_progress') + 1] == 'True'
+assert sys.argv[sys.argv.index('--verbose') + 1] == 'False'
+print('2026-12-01 12:00:00 - whisperx.transcribe - INFO - Performing transcription...')
+print('Progress: 25.25%...')
+for _ in range(150):
+    if Path({str(acknowledge)!r}).exists():
+        break
+    time.sleep(.02)
+else:
+    sys.exit(17)
+print('Progress: 25.25%...')
+print('Progress: 180%...')
+print('warning with private transcript', file=sys.stderr)
+print('Progress: 100%...')
+print('2026-12-01 12:00:03 - whisperx.transcribe - INFO - Performing alignment...')
+print('Progress: 100%...')
+print('2026-12-01 12:00:04 - whisperx.transcribe - INFO - Performing diarization...')
+out = Path(sys.argv[sys.argv.index('--output_dir') + 1])
+(out / 'media.json').write_text(json.dumps({{'segments':[{{'start':0,'end':1,'text':'sample'}}]}}))
+""")
+            engine.chmod(0o700)
+            media = root / "media.mp3"
+            media.touch()
+            events = []
+
+            def report(stage, percent):
+                if percent == 25.25:
+                    acknowledge.touch()
+                events.append((stage, percent))
+
+            with patch("lecture_asides.providers.shutil.which", return_value=str(engine)):
+                transcribe(media, on_progress=report)
+            self.assertEqual(events, [("loading", None), ("transcribing", None),
+                                      ("transcribing", 25.25), ("transcribing", 100),
+                                      ("aligning", None), ("diarizing", None)])
+
+    def test_machine_progress_is_one_flushed_json_message(self):
+        output = StringIO()
+        with patch.dict("os.environ", LECTURE_ASIDES_PROGRESS="json"), redirect_stderr(output):
+            report_transcription("aligning")
+            report_transcription("transcribing", 12.5)
+        self.assertEqual([json.loads(line.removeprefix("LECTURE_PROGRESS ")) for line in output.getvalue().splitlines()],
+                         [{"stage": "aligning", "percent": None}, {"stage": "transcribing", "percent": 12.5}])
 
     def test_mid_sentence_turns_and_recurring_voice(self):
         raw = [
