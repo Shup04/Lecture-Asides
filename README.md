@@ -64,6 +64,8 @@ lecture-asides transcribe LECTURE_ID
 
 During processing the app shows elapsed time, recording length, and the current stage. The speech-recognition percentage counts processed speech segments. Model preparation, word alignment, and speaker identification use an activity bar because the engine supplies no reliable completion percentage for those stages. After a minute without a new engine report, the panel also shows the age of the last update. Completion shows the total elapsed time for your run. First-use model downloads, CPU speed, and speaker separation all affect total time.
 
+Choose **Cancel transcription** to stop the current attempt. The app keeps the recording so you can select **Transcribe…** again. Closing the window during transcription lets you stop the attempt and exit. For a faster retry, clear **Distinguish speakers** to skip word alignment and speaker identification.
+
 The transcript assigns labels such as **Speaker 1** across that recording. Overlapping voices or a distant laptop microphone can lead to merged or misplaced turns. To produce a plain transcript without the gated diarization model, use `transcribe LECTURE_ID --no-diarize` on the first run. Repeating the command reuses the saved transcript. To try different model or speaker settings later while preserving existing citations, import the lecture's saved MP3 as a new lecture.
 
 ## Generate and review notes

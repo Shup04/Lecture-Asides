@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 from .chooser import choose_path
 from .demo import load_demo
-from .desktop import Desktop
+from .desktop import Desktop, TranscriptionCancelled
 from .library import atomic_write
 from .markdown import timestamp
 from .player import Player
@@ -68,13 +68,15 @@ def label(parent, text, size=10, color=TEXT, bold=False):
 
 
 class TranscriptionPanel(tk.Frame):
-    def __init__(self, parent):
+    def __init__(self, parent, cancel):
         super().__init__(parent, bg=SURFACE, padx=20, pady=10)
         self.columnconfigure(0, weight=1)
         self.heading = label(self, "", 11, bold=True)
         self.heading.grid(row=0, column=0, sticky="w")
         self.phase = label(self, "", 10, ACCENT)
         self.phase.grid(row=0, column=1, sticky="e")
+        self.cancel_button = button(self, "Cancel transcription", cancel)
+        self.cancel_button.grid(row=0, column=2, rowspan=2, padx=(14, 0))
         self.bar = ttk.Progressbar(self, maximum=100)
         self.bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 3))
         self.detail = label(self, "", 9, MUTED)
@@ -83,6 +85,8 @@ class TranscriptionPanel(tk.Frame):
 
     def begin(self, row, duration):
         self.identifier = row.id
+        self.stopping = False
+        self.cancel_button.configure(state="normal")
         self.duration = duration
         self.started = time.monotonic()
         self.heading.configure(text=row.title)
@@ -90,6 +94,8 @@ class TranscriptionPanel(tk.Frame):
         self.clock()
 
     def report(self, stage, percent):
+        if self.stopping:
+            return
         self.last_update = time.monotonic()
         self.bar.stop()
         self.phase.configure(text=PROGRESS_STAGES[stage] if percent is None else f"{PROGRESS_STAGES[stage]} · {percent:g}%")
@@ -98,6 +104,11 @@ class TranscriptionPanel(tk.Frame):
             self.bar.start(60)
         else:
             self.bar.configure(mode="determinate", value=percent)
+
+    def stopping_now(self):
+        self.stopping = True
+        self.phase.configure(text="Stopping transcription…")
+        self.cancel_button.configure(state="disabled")
 
     def clock(self):
         if not self.identifier:
@@ -126,6 +137,9 @@ class App:
         self.selected = None
         self.tab = "Keynotes"
         self.jobs = {}
+        self.transcription_cancel = None
+        self.closing = False
+        self.closed = False
         self.events = queue.SimpleQueue()
         self.seeking = False
         self.notice = "Ready"
@@ -161,7 +175,7 @@ class App:
         self.vault_name = label(footer, "", 9, MUTED)
         self.vault_name.pack(side="right")
 
-        self.progress_panel = TranscriptionPanel(root)
+        self.progress_panel = TranscriptionPanel(root, self.cancel_transcription)
         self.body = body = tk.Frame(root, bg=BG)
         body.pack(fill="both", expand=True)
         side = tk.Frame(body, bg=SIDE, width=224)
@@ -360,7 +374,7 @@ class App:
             try:
                 value = work()
             except Exception as exc:
-                self.events.put(partial(self.task_finished, slot, done, None, str(exc)))
+                self.events.put(partial(self.task_finished, slot, done, None, exc))
             else:
                 self.events.put(partial(self.task_finished, slot, done, value, None))
 
@@ -370,10 +384,17 @@ class App:
         self.jobs.pop(slot, None)
         if slot == "work" and self.progress_panel.identifier:
             self.progress_panel.finish()
-        if error:
+            self.transcription_cancel = None
+        if self.closing:
+            if not self.jobs:
+                self.destroy()
+            return
+        if isinstance(error, TranscriptionCancelled):
+            self.finished("Transcription cancelled · recording saved")
+        elif error is not None:
             self.notice = "Action needs attention"
             self.refresh()
-            messagebox.showerror("Lecture Asides", error, parent=self.root)
+            messagebox.showerror("Lecture Asides", str(error), parent=self.root)
         else:
             done(value)
         self.controls()
@@ -382,10 +403,13 @@ class App:
         try:
             while not self.events.empty():
                 self.events.get_nowait()()
+                if self.closed:
+                    return
             self.progress_panel.clock()
             self.update_player()
         finally:
-            self.timer = self.root.after(160, self.tick)
+            if not self.closed:
+                self.timer = self.root.after(160, self.tick)
 
     def finished(self, text, identifier=None):
         self.notice = text
@@ -477,6 +501,8 @@ class App:
         voices = tk.BooleanVar(value=True)
         tk.Checkbutton(frame, text="Distinguish speakers (requires Community-1 access)", variable=voices,
                        bg=SIDE, fg=TEXT, selectcolor=BG, activebackground=SIDE, activeforeground=TEXT).pack(anchor="w")
+        label(frame, "For a faster transcript, clear this to skip word alignment and speaker identification.",
+              9, MUTED).pack(anchor="w", pady=(2, 0))
 
         def submit():
             use_voices = voices.get()
@@ -488,6 +514,7 @@ class App:
     def start_transcription(self, identifier, use_voices):
         if "work" in self.jobs:
             return
+        cancel_event = self.transcription_cancel = threading.Event()
         panel = self.progress_panel
         panel.begin(self.row, self.player.duration)
         panel.pack(fill="x", before=self.body)
@@ -501,7 +528,12 @@ class App:
             self.finished(f"Transcript ready · {elapsed} elapsed", identifier)
 
         self.task("work", "Transcribing on this computer…",
-                  lambda: self.desktop.transcribe(identifier, use_voices, progress=report), completed)
+                  lambda: self.desktop.transcribe(identifier, use_voices, progress=report, cancel_event=cancel_event), completed)
+
+    def cancel_transcription(self):
+        if self.transcription_cancel is not None:
+            self.transcription_cancel.set()
+            self.progress_panel.stopping_now()
 
     def generate(self):
         if "work" in self.jobs:
@@ -587,9 +619,27 @@ class App:
         button(frame, "Sync notes now", submit, primary=True).pack(anchor="e")
 
     def close(self):
+        if self.closed or self.closing:
+            return
+        if self.transcription_cancel is not None:
+            if not self.transcription_cancel.is_set() and not messagebox.askyesno(
+                "Close Lecture Asides?", "Stop this transcription and close? Your recording is saved and you can retry later.",
+                parent=self.root,
+            ):
+                return
+            self.closing = True
+            self.root.withdraw()
+            self.cancel_transcription()
+            if not self.jobs:
+                self.destroy()
+            return
         if self.jobs:
             messagebox.showinfo("Work in progress", "Let the current operation finish before closing the window.", parent=self.root)
             return
+        self.destroy()
+
+    def destroy(self):
+        self.closed = True
         self.root.after_cancel(self.timer)
         self.player.close()
         self.root.destroy()

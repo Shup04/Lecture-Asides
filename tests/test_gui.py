@@ -10,6 +10,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
+from lecture_asides.desktop import TranscriptionCancelled
 from lecture_asides.gui import App, show_setup
 
 
@@ -82,6 +83,45 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(panel.winfo_ismapped())
         self.assertIn("Transcript ready", self.app.status.cget("text"))
         self.assertIn("Welcome", self.app.reader.text.get("1.0", "end"))
+
+    def stalled_transcription(self, identifier, diarize, *, progress, cancel_event):
+        if cancel_event.wait(4):
+            raise TranscriptionCancelled()
+        raise RuntimeError("test worker timed out")
+
+    def test_cancel_keeps_audio_and_allows_retry(self):
+        lecture = self.app.desktop.library.create("Cancel test", "")
+        audio = lecture.media / "audio.mp3"
+        fixture = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
+        shutil.copyfile(fixture, audio)
+        self.app.refresh(lecture.id)
+        with patch.object(self.app.desktop, "transcribe", self.stalled_transcription):
+            self.app.start_transcription(lecture.id, True)
+            self.app.progress_panel.cancel_button.invoke()
+            self.wait_for_jobs()
+        self.assertIn("cancelled", self.app.status.cget("text"))
+        self.assertEqual(audio.read_bytes(), fixture.read_bytes())
+        with patch.object(self.app.desktop, "transcribe", return_value="") as retry:
+            self.app.start_transcription(lecture.id, False)
+            self.wait_for_jobs()
+            self.assertTrue(retry.called)
+
+    def test_close_can_keep_working_or_stop_the_job_and_exit(self):
+        lecture = self.app.desktop.library.create("Close test", "")
+        self.app.refresh(lecture.id)
+        with patch.object(self.app.desktop, "transcribe", self.stalled_transcription):
+            self.app.start_transcription(lecture.id, False)
+            with patch("lecture_asides.gui.messagebox.askyesno", side_effect=[False, True]):
+                self.app.close()
+                self.assertFalse(self.app.transcription_cancel.is_set())
+                self.app.close()
+            self.assertEqual(self.root.state(), "withdrawn")
+            deadline = time.monotonic() + 3
+            while not self.app.closed and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(0.02)
+        self.assertTrue(self.app.closed)
+        self.assertFalse(self.app.jobs)
 
     def test_sample_navigation_and_audio(self):
         self.app.sample()
