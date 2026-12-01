@@ -1,16 +1,54 @@
 """Desktop access to the same local vault and commands as the terminal."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 from . import capture
 from .library import Library
 from .providers import PROGRESS_PREFIX, PROGRESS_STAGES
+
+
+class TranscriptionCancelled(Exception):
+    """The user stopped this desktop transcription."""
+
+
+def _wait_for_transcription(child, cancel_event):
+    if cancel_event is None:
+        return child.wait()
+    while child.poll() is None:
+        if cancel_event.wait(0.15) and child.poll() is None:
+            # The CLI and its model workers belong to this job's private session.
+            # Keep the leader unreaped until both signals have been sent so its
+            # process-group ID cannot be recycled between signals.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGINT)
+            time.sleep(0.75)
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+            raise TranscriptionCancelled("Transcription stopped.")
+    return child.returncode
+
+
+def _read_updates(stream, progress):
+    error = None
+    for line in stream:
+        event = _progress_event(line)
+        if event is not None:
+            if progress is not None:
+                progress(*event)
+        elif message := _error_message(line):
+            error = message
+    return error
 
 
 def _progress_event(line):
@@ -82,24 +120,25 @@ class Desktop:
         except FileNotFoundError:
             return None
 
-    def _command(self, *args: str, progress=None) -> str:
+    def _command(self, *args: str, progress=None, cancel_event=None) -> str:
         # Using the same interpreter also picks up a project venv and its optional SDK.
         command = [sys.executable, "-m", "lecture_asides", "--vault", str(self.library.vault), *args]
         options = dict(cwd=Path(__file__).resolve().parent.parent, stdin=subprocess.DEVNULL, text=True, errors="replace")
-        if progress is not None:
+        if progress is not None or cancel_event is not None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise TranscriptionCancelled("Transcription stopped.")
             # Keep normal stdout separate from progress and drain stderr while the job runs.
-            with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output, subprocess.Popen(
-                command, **options, stdout=output, stderr=subprocess.PIPE,
-                env=dict(os.environ, LECTURE_ASIDES_PROGRESS="json"),
-            ) as child:
-                error = None
-                for line in child.stderr:
-                    event = _progress_event(line)
-                    if event is not None:
-                        progress(*event)
-                    elif message := _error_message(line):
-                        error = message
-                if child.wait():
+            with (
+                tempfile.TemporaryDirectory(prefix="lecture-asides-job-") as scratch,
+                tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output,
+                subprocess.Popen(command, **options, stdout=output, stderr=subprocess.PIPE, start_new_session=True,
+                                 env=dict(os.environ, LECTURE_ASIDES_PROGRESS="json", TMPDIR=scratch)) as child,
+                ThreadPoolExecutor(max_workers=1) as reader,
+            ):
+                updates = reader.submit(_read_updates, child.stderr, progress)
+                status = _wait_for_transcription(child, cancel_event)
+                error = updates.result()
+                if status:
                     raise RuntimeError(error or f"Transcription failed (exit {child.returncode}).")
                 output.seek(0)
                 return output.read().strip()
@@ -124,11 +163,11 @@ class Desktop:
     def stop_recording(self, identifier: str) -> str:
         return self._command("record", "stop", identifier)
 
-    def transcribe(self, identifier: str, diarize: bool = True, *, progress=None) -> str:
+    def transcribe(self, identifier: str, diarize: bool = True, *, progress=None, cancel_event=None) -> str:
         args = ["transcribe", identifier]
         if not diarize:
             args.append("--no-diarize")
-        return self._command(*args, progress=progress)
+        return self._command(*args, progress=progress, cancel_event=cancel_event)
 
     def notes(self, identifier: str) -> str:
         return self._command("notes", identifier)
