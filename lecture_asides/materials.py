@@ -121,7 +121,20 @@ def _convert_presentation(source, workspace):
         raise ValueError("LibreOffice could not render this slide deck. Open it locally and export it as PDF.")
 
 
+def _pdf_page_count(pdf):
+    details = _run(["pdfinfo", str(pdf)], label="PDF inspection",
+                   dependency="Poppler (pdfinfo)", timeout=30, read_info=True)
+    counts = re.findall(rb"^Pages:[ \t]+(\d+)[ \t]*$", details, flags=re.MULTILINE)
+    if not counts or int(counts[-1]) < 1:
+        raise ValueError("No readable pages were found in this material.")
+    return int(counts[-1])
+
+
 def attach(lecture, source, *, kind="slides"):
+    return _attach(lecture, source, kind, _pdf_page_count)
+
+
+def _attach(lecture, source, kind, count_pages):
     source = Path(source)
     suffix = source.suffix.lower()
     if suffix not in (".pdf", ".pptx") or kind not in _KINDS or not source.is_file():
@@ -142,13 +155,8 @@ def attach(lecture, source, *, kind="slides"):
         if not target.exists():
             if suffix == ".pptx":
                 _convert_presentation(original, workspace)
-            details = _run(["pdfinfo", str(staging / "source.pdf")], label="PDF inspection",
-                           dependency="Poppler (pdfinfo)", timeout=30, read_info=True)
-            counts = re.findall(rb"^Pages:[ \t]+(\d+)[ \t]*$", details, flags=re.MULTILINE)
-            if not counts or int(counts[-1]) < 1:
-                raise ValueError("No readable pages were found in this material.")
             put_json(staging / ".material.json",
-                     {"title": source.name, "kind": kind, "pages": int(counts[-1]), "suffix": suffix})
+                     {"title": source.name, "kind": kind, "pages": count_pages(staging / "source.pdf"), "suffix": suffix})
             with lock(base, blocking=True):
                 if not target.exists():
                     staging.rename(target)
