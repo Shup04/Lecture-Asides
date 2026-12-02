@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stable entry point for desktop shortcuts and the Noctalia plugin.
+set -eu
+root=$(dirname -- "$(dirname -- "$(realpath -- "$0")")")
+cd -- "$root"
+exec python3 -m lecture_asides "$@"

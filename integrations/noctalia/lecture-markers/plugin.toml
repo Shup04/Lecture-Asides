@@ -1,0 +1,15 @@
+id = "lecture-asides/lecture-markers"
+name = "Lecture recording"
+description = "Show recording time and bookmark a lecture from the bar."
+version = "1.0.0"
+plugin_api = 24
+author = "Lecture Asides"
+icon = "microphone"
+
+[[service]]
+id = "monitor"
+entry = "monitor.luau"
+
+[[widget]]
+id = "recording"
+entry = "recording.luau"
