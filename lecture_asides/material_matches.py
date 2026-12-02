@@ -8,7 +8,7 @@ from .library import get_json
 
 
 _WORDS = re.compile(r"[^\W_]+")
-_CHAPTER = re.compile(r"\b(?:chapter|ch\.?)\s+(\d+)\b", re.IGNORECASE)
+_CHAPTER = re.compile(r"(?<![^\W_])(?:chapter|ch\.?)[\s_-]*(\d+)(?![^\W_])", re.IGNORECASE)
 _GENERIC = set("""a an and any assignment chapter class concept content definition diagram due equation
     exam examination example exercise figure final first formula given grading how important introduction
     it key last lecture material method midterm next of on one our overview page part practice previous
@@ -32,12 +32,17 @@ def _mentions(text, topic_words):
     return any(words[i:i + len(topic_words)] == topic_words for i in range(len(words) - len(topic_words) + 1))
 
 
+def _chapters(text):
+    return tuple(dict.fromkeys(n.lstrip("0") or "0" for n in _CHAPTER.findall(text)))
+
+
 @dataclass(frozen=True)
 class PageMatch:
     material: materials.Material
     page: int
     passage: str
     problems: tuple
+    chapter_evidence: str
 
 
 def page_matches(remark, indexed, documents):
@@ -53,20 +58,24 @@ def page_matches(remark, indexed, documents):
     terms = [word for word in words if word not in _GENERIC and not word.isdigit() and len(word) >= 2]
     if not terms or (len(terms) == 1 and len(terms[0]) < 4 and not topic.isupper()):
         return []
-    explicit_chapters = set(_CHAPTER.findall(remark.get("scope", ""))) if remark.get("scope_basis") == "explicit" else set()
+    explicit_chapters = set(_chapters(remark.get("scope", ""))) if remark.get("scope_basis") == "explicit" else set()
     matches = []
     for document, reviews in documents:
+        document_chapters = _chapters(document.title)
         for page, content in sorted(reviews.items()):
             title = content["title"]
-            page_chapters = set(_CHAPTER.findall(title))
-            if explicit_chapters and page_chapters and page_chapters.isdisjoint(explicit_chapters):
+            page_chapters = _chapters(title)
+            chapters = page_chapters or document_chapters
+            if explicit_chapters and chapters and explicit_chapters.isdisjoint(chapters):
                 continue
             problems = tuple((problem["identifier"], problem["description"]) for problem in content["problems"]
                              if problem["identifier"].strip() and _mentions(problem["description"], words))
             passage = next((line for line in (title, *content["notes"], content["visual"])
                             if _mentions(line, words)), "")
             if passage or problems:
-                matches.append(PageMatch(document, page, passage, problems))
+                origin = "page heading" if page_chapters else "document title"
+                chapter_evidence = f"{', '.join(chapters)} · {origin}" if chapters else "Unverified"
+                matches.append(PageMatch(document, page, passage, problems, chapter_evidence))
     return matches
 
 
@@ -109,8 +118,10 @@ def show_matches(app):
     evidence = tk.Text(frame, height=7, width=30, wrap="word", bg=SIDE, fg=TEXT, padx=8, pady=6, relief="flat")
     evidence.pack(fill="both", expand=True)
     label(frame, "Matches in visual notes", bold=True).pack(anchor="w", pady=(8, 3))
-    table = ttk.Treeview(frame, columns=("page", "material", "exercise"), show="headings", height=5, selectmode="browse")
-    for key, title, width in (("page", "Page", 48), ("material", "Document", 200), ("exercise", "Printed problem", 120)):
+    table = ttk.Treeview(frame, columns=("page", "material", "exercise", "chapter"),
+                         show="headings", height=5, selectmode="browse")
+    for key, title, width in (("page", "Page", 48), ("material", "Document", 175),
+                              ("exercise", "Printed problem", 110), ("chapter", "Chapter evidence", 145)):
         table.heading(key, text=title, anchor="w")
         table.column(key, width=width, stretch=key != "page")
     table.pack(fill="both", expand=True)
@@ -167,7 +178,7 @@ def show_matches(app):
         rows[:] = page_matches(remark, indexed, documents)
         for i, row in enumerate(rows):
             table.insert("", "end", iid=str(i), values=(row.page, row.material.title,
-                         ", ".join(identifier for identifier, _ in row.problems)))
+                         ", ".join(identifier for identifier, _ in row.problems), row.chapter_evidence))
         done = sum(len(reviews) for _, reviews in documents)
         total = sum(doc.pages for doc, _ in documents)
         if not documents:

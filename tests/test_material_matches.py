@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import tkinter as tk
@@ -41,6 +42,21 @@ class MatchesTests(unittest.TestCase):
         self.assertEqual([ident for ident, _ in matches[0].problems], ["3.2", "3.3"])
         self.assertEqual(matches[1].passage, "Thermistor curves")
         self.assertEqual(matches[1].problems, ())
+        self.assertEqual(matches[1].chapter_evidence, "Unverified")
+
+    def test_document_chapter_fallback_and_inferred_scope(self):
+        docs = [(replace(self.book, title=name), {1: page("Practice problems", ["Use a thermistor."])})
+                for name in ("Chapter_004.pdf", "Chapter 8.pdf", "Lab problems")]
+        remark = dict(self.remark, scope="Chapter 4")
+        matches = page_matches(remark, self.segments, docs)
+        self.assertEqual([m.material.title for m in matches], ["Chapter_004.pdf", "Lab problems"])
+        self.assertEqual([m.chapter_evidence for m in matches], ["4 · document title", "Unverified"])
+        inferred = page_matches(dict(remark, scope_basis="inferred"), self.segments, docs)
+        self.assertEqual([m.chapter_evidence for m in inferred],
+                         ["4 · document title", "8 · document title", "Unverified"])
+        mixed = replace(self.book, title="Chapter 8 review")
+        visible = page_matches(remark, self.segments, [(mixed, {2: page("Chapter 4 thermistors")})])
+        self.assertEqual(visible[0].chapter_evidence, "4 · page heading")
 
     def test_ungrounded_generic_opaque_or_missing_sources_produce_no_candidates(self):
         for topic in ("capacitors", "question", "chapter 3", ""):
@@ -87,5 +103,6 @@ class MatchesTests(unittest.TestCase):
             table = next(w for w in widgets if isinstance(w, ttk.Treeview))
             self.assertEqual(len(table.get_children()), 1)
             self.assertEqual(table.set("0", "exercise"), "3.2, 3.3")
+            self.assertEqual(table.set("0", "chapter"), "3 · page heading")
             next(w for w in widgets if isinstance(w, tk.Button) and w.cget("text") == "View original page").invoke()
             open_material.assert_called_once_with(app, material=self.book, page=7)
