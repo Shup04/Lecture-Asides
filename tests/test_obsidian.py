@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -12,7 +13,28 @@ from lecture_asides.demo import load_demo
 from lecture_asides.gui import App
 
 
+def write_registry(config, *roots):
+    registry = config / "obsidian/obsidian.json"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text(json.dumps({"vaults": {str(i): {"path": str(root)} for i, root in enumerate(roots)}}))
+
+
 class ObsidianLinks(unittest.TestCase):
+    def test_registration_requires_a_known_enclosing_vault(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / "config"
+            outer = home / "Studies"
+            inner = outer / "Lecture Asides"
+            (inner / ".obsidian").mkdir(parents=True)
+            with patch.dict(os.environ, HOME=directory, XDG_CONFIG_HOME=str(config)):
+                write_registry(config, home / "Studies copy")
+                self.assertIsNone(obsidian.registered_vault(inner))
+                write_registry(config, outer)
+                self.assertEqual(obsidian.registered_vault(inner), outer)
+                write_registry(home / ".var/app/md.obsidian.Obsidian/config", inner)
+                self.assertEqual(obsidian.registered_vault(inner / "Notes"), inner)
+
     def test_local_and_portable_links_encode_reserved_characters(self):
         with tempfile.TemporaryDirectory() as root:
             vault = Path(root) / "Māori #1 + 2"
@@ -52,13 +74,14 @@ class ObsidianLinks(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("LECTURE_ASIDES_GUI_TESTS") == "1", "desktop interaction tests are opt-in")
 class ObsidianWindow(unittest.TestCase):
     def test_actions_follow_the_selected_page_and_offer_help_on_launch_failure(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, HOME=root, XDG_CONFIG_HOME=root):
             window = tk.Tk()
             vault = Path(root) / "Lectures"
             app = App(window, vault)
             try:
                 lecture = load_demo(app.desktop.library)
                 app.refresh(lecture.id)
+                write_registry(Path(root), vault)
                 with patch("lecture_asides.gui.obsidian.launch", return_value=Mock(wait=lambda: 0)) as launch:
                     for folder in ("Keynotes", "Notes", "Transcripts"):
                         app.open_tab(folder)
@@ -80,3 +103,31 @@ class ObsidianWindow(unittest.TestCase):
                 self.assertEqual(app.obsidian_button.cget("state"), "disabled")
             finally:
                 app.close()
+
+    def test_unregistered_vault_opens_setup_then_requested_note(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, HOME=root, XDG_CONFIG_HOME=root):
+            vault = Path(root) / "Lecture folder"
+            window = tk.Tk()
+            app = App(window, vault)
+            self.addCleanup(app.close)
+            lecture = load_demo(app.desktop.library)
+            app.refresh(lecture.id)
+            app.open_tab("Notes")
+            with patch("lecture_asides.gui.obsidian.launch", return_value=Mock(wait=lambda: 0)) as launch:
+                app.obsidian_button.invoke()
+                launch.assert_not_called()
+                dialog, = [child for child in window.winfo_children() if isinstance(child, tk.Toplevel)]
+                frame, = dialog.winfo_children()
+                actions, = [child for child in frame.winfo_children() if isinstance(child, tk.Frame)]
+                buttons = {child.cget("text"): child for child in actions.winfo_children()}
+                buttons["Copy folder path"].invoke()
+                self.assertEqual(window.clipboard_get(), str(vault))
+                buttons["Open vault manager"].invoke()
+                launch.assert_called_once_with("obsidian://choose-vault")
+                write_registry(Path(root), vault)
+                buttons["Open note"].invoke()
+                uri = obsidian.page_uri(vault, vault / "Notes" / f"{lecture.id}.md")
+                self.assertEqual(launch.call_args.args, (uri,))
+                app.obsidian_button.invoke()
+                self.assertEqual(launch.call_args.args, (uri,))
+                self.assertEqual(launch.call_count, 3)

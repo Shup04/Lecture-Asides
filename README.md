@@ -25,7 +25,7 @@ lecture-asides init
 
 Open `~/Documents/Lecture Asides` in Obsidian using **Open folder as vault**. To use another vault, set `LECTURE_ASIDES_VAULT` or put `--vault "/path/to/vault"` before the command. Use a dedicated vault if you plan to sync lecture notes.
 
-In the desktop app, **Vault options → Choose Obsidian vault…** selects an existing vault. Open a transcript, full notes, or keynotes and choose **Open in Obsidian** to jump to that exact page. **Vault options → Copy Obsidian link** copies a link you can paste into a study plan. On a second device the link works when Obsidian has a vault with the same name and the page has been synced there.
+In the desktop app, **Vault options → Choose Obsidian vault…** selects where Lecture Asides stores files. Choose **Open in Obsidian** on a transcript, full notes, or keynotes to open that page. If Obsidian hasn’t registered the folder on this device, choose **Open vault manager**, use **Open folder as vault** with the displayed path, then choose **Open note**. **Vault options → Copy Obsidian link** copies a link you can paste into a study plan. On a second device the link works when Obsidian has a vault with the same name and the page has been synced there.
 
 ## Capture a lecture
 

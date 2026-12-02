@@ -615,32 +615,61 @@ class App:
         self.desktop.library.initialize()
         subprocess.Popen(["xdg-open", str(self.desktop.library.vault)], start_new_session=True)
 
-    def current_page_uri(self, *, portable=False):
-        path = self.desktop.page_path(self.selected, self.tab)
-        return obsidian.page_uri(self.desktop.library.vault, path, portable=portable)
-
     def obsidian(self):
         vault = self.desktop.library.vault
         try:
-            opener = obsidian.launch(self.current_page_uri())
-        except (OSError, RuntimeError, ValueError) as exc:
+            path = self.desktop.page_path(self.selected, self.tab)
+            uri = obsidian.page_uri(vault, path)
+            registered = obsidian.registered_vault(path.parent)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Open in Obsidian", str(exc), parent=self.root)
+            return
+        if registered is not None:
+            self.launch_obsidian(uri)
+            return
+
+        win, frame = self.dialog("Connect this folder to Obsidian")
+        help_text = label(frame, "In Obsidian’s vault manager, choose Open folder as vault and select the folder below. "
+                                "Then return here and choose Open note.", 11)
+        help_text.configure(wraplength=420)
+        help_text.pack(fill="x")
+        folder = self.field(frame, "Lecture folder", str(vault))
+        folder.configure(state="readonly", readonlybackground=BG)
+        actions = tk.Frame(frame, bg=SIDE)
+        actions.pack(anchor="w", pady=(12, 0))
+
+        def copy_folder():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(str(vault))
+
+        def open_note():
+            win.destroy()
+            self.launch_obsidian(uri)
+
+        button(actions, "Copy folder path", copy_folder).pack(side="left")
+        button(actions, "Open vault manager", lambda: self.launch_obsidian("obsidian://choose-vault"),
+               primary=True).pack(side="left", padx=6)
+        button(actions, "Open note", open_note).pack(side="left")
+
+    def launch_obsidian(self, uri):
+        try:
+            opener = obsidian.launch(uri)
+        except (OSError, RuntimeError) as exc:
             messagebox.showerror("Open in Obsidian", str(exc), parent=self.root)
             return
 
         def check_launch():
             if opener.wait():
-                message = ("The desktop could not open this link. Install Obsidian with its obsidian:// "
-                           f"link handler, then open this folder as a vault:\n\n{vault}")
+                message = "The desktop could not open the Obsidian link. Check that Obsidian is installed with its obsidian:// link handler."
                 self.events.put(partial(messagebox.showerror, "Open in Obsidian", message, parent=self.root))
 
-        if not (vault / ".obsidian").is_dir():
-            self.notice = f"First use in Obsidian? Choose Open folder as vault and select {vault}."
-            self.controls()
         threading.Thread(target=check_launch, daemon=True).start()
 
     def copy_obsidian_link(self):
         try:
-            uri = self.current_page_uri(portable=True)
+            path = self.desktop.page_path(self.selected, self.tab)
+            vault = obsidian.registered_vault(path.parent) or self.desktop.library.vault
+            uri = obsidian.page_uri(vault, path, portable=True)
             self.root.clipboard_clear()
             self.root.clipboard_append(uri)
         except (OSError, ValueError, tk.TclError) as exc:
