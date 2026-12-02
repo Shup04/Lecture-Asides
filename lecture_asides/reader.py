@@ -161,6 +161,8 @@ class Reader(tk.Frame):
             if in_code:
                 self.text.insert("end", line + "\n", ("code",))
                 continue
+            if re.fullmatch(r"<!-- lecture-asides:source:[0-9a-f]{20} -->", line):
+                continue
             if not line.strip():
                 paragraph_gap = True
                 continue
