@@ -7,7 +7,8 @@ from . import courses
 
 
 def show_changes(app):
-    from .gui import BG, BORDER, MUTED, SIDE, SURFACE, TEXT, button, label
+    from .gui import ACCENT, BG, BORDER, MUTED, SIDE, SURFACE, TEXT, button, label
+    from .reader import seconds
 
     window_name = "course_review"
     for child in app.root.winfo_children():
@@ -28,7 +29,7 @@ def show_changes(app):
     frame = tk.Frame(window, bg=BG, padx=16, pady=12)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
-    frame.rowconfigure(5, weight=1)
+    frame.rowconfigure(3, weight=1)
     header = tk.Frame(frame, bg=BG)
     header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
     label(header, "What changed?", 16, bold=True).pack(side="left")
@@ -64,9 +65,9 @@ def show_changes(app):
     status = tk.StringVar(window)
     hint = label(frame, "", 10, MUTED)
     hint.configure(textvariable=status, wraplength=540)
-    hint.grid(row=4, column=0, sticky="w", pady=(7, 3))
+    hint.grid(row=2, column=0, sticky="w", pady=(7, 3))
     quotes = tk.Frame(frame, bg=SURFACE)
-    quotes.grid(row=5, column=0, sticky="nsew", pady=4)
+    quotes.grid(row=3, column=0, sticky="nsew", pady=4)
     details = tk.Text(quotes, wrap="word", height=6, bg=SURFACE, fg=TEXT, padx=10, pady=8,
                       font=("TkDefaultFont", 11), relief="flat", highlightthickness=0, cursor="arrow")
     scrollbar = tk.Scrollbar(quotes, command=details.yview)
@@ -75,8 +76,11 @@ def show_changes(app):
     details.pack(side="left", fill="both", expand=True)
     details.tag_configure("source", font=("TkDefaultFont", 11, "bold"), spacing1=6)
     details.tag_configure("speaker", foreground=MUTED)
+    details.tag_configure("timestamp", foreground=ACCENT, underline=True)
+    details.tag_bind("timestamp", "<Enter>", lambda _event: details.configure(cursor="hand2"))
+    details.tag_bind("timestamp", "<Leave>", lambda _event: details.configure(cursor="arrow"))
     bottom = tk.Frame(frame, bg=BG)
-    bottom.grid(row=6, column=0, sticky="ew", pady=(7, 0))
+    bottom.grid(row=4, column=0, sticky="ew", pady=(7, 0))
     bottom.columnconfigure(1, weight=1)
 
     def field(row, text):
@@ -104,10 +108,33 @@ def show_changes(app):
     confirm_button = button(bottom, "Confirm for my section and add task", confirm, primary=True)
     confirm_button.grid(row=2, column=0, columnspan=2, sticky="e", pady=(6, 0))
 
+    sources = {}
+
+    def visit_quote(event):
+        for tag in details.tag_names(f"@{event.x},{event.y}"):
+            if tag in sources:
+                item, quote = sources[tag]
+                if app.desktop.library.vault != library.vault:
+                    status.set("Reopen course changes in the original lecture vault to follow this source.")
+                elif (library.state / item.lecture / "lecture.json").is_file():
+                    app.refresh(item.lecture)
+                    app.jump_to(quote.segment)
+                    if app.player.duration:
+                        app.play_at(seconds(quote.time))
+                else:
+                    app.open_obsidian_page(library.vault / "Keynotes" / f"{item.lecture}.md")
+                return
+
+    details.tag_bind("timestamp", "<Button-1>", visit_quote)
+
     def display(_event=None):
         current, old = effective_box.current(), previous_box.current()
+        scope.delete(0, "end")
         details.configure(state="normal")
         details.delete("1.0", "end")
+        for tag in sources:
+            details.tag_delete(tag)
+        sources.clear()
         selected = []
         if old >= 0:
             selected.append(("Compared statement", others[old]))
@@ -117,7 +144,10 @@ def show_changes(app):
             details.insert("end", f"{title} · {item.title} · {item.day}\n", "source")
             details.insert("end", item.summary + "\n")
             for quote in item.quotes:
-                details.insert("end", f"{quote.time} · {quote.speaker}  ", "speaker")
+                tag = f"quote-{len(sources)}"
+                sources[tag] = (item, quote)
+                details.insert("end", quote.time, ("timestamp", tag))
+                details.insert("end", f" · {quote.speaker}  ", "speaker")
                 details.insert("end", quote.text + "\n")
             details.insert("end", "\n")
         details.configure(state="disabled")
@@ -148,8 +178,8 @@ def show_changes(app):
         course = course_box.get()
         entries, page = [], None
         try:
-            entries = list(reversed(courses.announcements(library, course)))
-            page = courses.refresh_course(library, course)
+            page, entries = courses.review_course(library, course)
+            entries.reverse()
         except (OSError, ValueError) as exc:
             messagebox.showerror("Course changes", str(exc), parent=window)
         open_button.configure(state="normal" if page else "disabled")
@@ -157,7 +187,6 @@ def show_changes(app):
         effective_box.set("")
         if entries:
             effective_box.current(0)
-        scope.delete(0, "end")
         choose_statement()
 
     course_box.bind("<<ComboboxSelected>>", choose_course)

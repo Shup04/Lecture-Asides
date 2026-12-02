@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import tkinter as tk
 from tkinter import ttk
@@ -9,7 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from lecture_asides import courses, markdown
+from lecture_asides.__main__ import main
 from lecture_asides.library import Library, put_json
+from lecture_asides.sync import init_sync, sync_vault
 
 
 class CourseReviewTests(unittest.TestCase):
@@ -72,6 +75,52 @@ class CourseReviewTests(unittest.TestCase):
         self.assertEqual({item.lecture for _, item in courses.comparisons(current, entries)},
                          {self.monday.id, self.wednesday.id, extra.id})
 
+    def test_same_day_comparison_and_identical_reminder(self):
+        older = self.lecture("Seminar", "Music", "12", "Bring the score.", "Everyone needs the score.")
+        repeated = self.lecture("Tutorial", "Music", "12", "Bring the score.", "Everyone needs the score.")
+        page = courses.refresh_course(self.library, "Music")
+        suggested = page.read_text().split("## Possible changes to review")[1].split("## Cited announcements")[0]
+        self.assertNotIn("[[Transcripts/", suggested)
+        updated = self.lecture("Office hour", "Music", "12", "The audition materials are optional.",
+                               "Section A can leave the score at home.")
+        entries = courses.announcements(self.library, "Music")
+        new = next(item for item in entries if item.lecture == updated.id)
+        self.assertEqual({other.lecture for _, other in courses.comparisons(new, entries)}, {older.id, repeated.id})
+        suggested = courses.refresh_course(self.library, "Music").read_text().split("## Possible changes to review")[1]
+        self.assertIn("[[Transcripts/", suggested.split("## Cited announcements")[0])
+        self.assertNotIn("- [ ]", page.read_text())
+
+    def test_notes_cli_and_two_device_git_sync(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(["--vault", str(self.library.vault), "notes", self.wednesday.id]), 0)
+        page = courses.course_page(self.library, "Physics")
+        self.assertIn("Only section B", page.read_text())
+
+        def git(directory, *args):
+            subprocess.run(["git", "-C", str(directory), *args], capture_output=True, check=True)
+
+        remote = self.root / "git-server"
+        git(self.root, "init", "--bare", "--initial-branch=main", str(remote))
+        def configure(vault):
+            init_sync(vault, str(remote))
+            git(vault, "config", "user.name", "Test")
+            git(vault, "config", "user.email", "test@example.invalid")
+            git(vault, "config", "commit.gpgSign", "false")
+            git(vault, "config", "core.hooksPath", str(vault / ".git/hooks"))
+        configure(self.library.vault)
+        sync_vault(self.library.vault)
+        laptop = Library(self.root / "Laptop")
+        git(self.root, "clone", str(remote), str(laptop.vault))
+        configure(laptop.vault)
+        self.assertFalse(laptop.state.exists())
+        previous, effective = courses.announcements(laptop, "Physics")
+        courses.confirm_change(laptop, "Physics", previous.key, effective.key, "B", "Submit on Monday")
+        sync_vault(laptop.vault)
+        sync_vault(self.library.vault)
+        self.assertIn("- [ ] Submit on Monday", page.read_text())
+
     def test_synced_keynote_supplies_confirmable_quotes_without_private_state(self):
         attached = self.lecture("Edited deadline", "R&D [Lab]", "08", "A & B need #2.", "My [actual] words: café & tea.")
         old = courses.announcements(self.library, "R&D [Lab]")
@@ -105,10 +154,11 @@ class CourseReviewTests(unittest.TestCase):
     def test_course_window_requires_confirmation_and_opens_correct_page(self):
         from lecture_asides.course_ui import show_changes
         root = tk.Tk()
-        root.withdraw()
+        root.geometry("100x80")
         self.addCleanup(root.destroy)
         app = SimpleNamespace(root=root, desktop=SimpleNamespace(library=self.library),
-                              row=SimpleNamespace(course="Physics"), open_obsidian_page=Mock())
+                              row=SimpleNamespace(course="Physics"), open_obsidian_page=Mock(),
+                              refresh=Mock(), jump_to=Mock(), play_at=Mock(), player=SimpleNamespace(duration=60))
         window = show_changes(app)
         root.update()
 
@@ -125,6 +175,12 @@ class CourseReviewTests(unittest.TestCase):
         compare, = [w for w in controls if isinstance(w, tk.Text)]
         self.assertIn("Only section B", compare.get("1.0", "end"))
         self.assertIn("For all sections", compare.get("1.0", "end"))
+        x, y, width, height = compare.bbox(compare.tag_ranges("timestamp")[0])
+        compare.event_generate("<Motion>", x=x + width // 2, y=y + height // 2)
+        compare.event_generate("<Button-1>", x=x + width // 2, y=y + height // 2)
+        app.refresh.assert_called_once_with(self.monday.id)
+        app.jump_to.assert_called_once_with("s0001")
+        app.play_at.assert_called_once_with(26)
         confirm = buttons["Confirm for my section and add task"]
         with patch("lecture_asides.course_ui.messagebox.showerror") as complaint:
             confirm.invoke()

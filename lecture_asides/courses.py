@@ -46,6 +46,10 @@ class Announcement:
     def label(self):
         return f"{self.day} · {self.title} · {self.summary}"
 
+    @property
+    def wording(self):
+        return self.summary, tuple(quote.text for quote in self.quotes)
+
 
 _LECTURE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,120}")
 _LINK = re.compile(r"\[\[Transcripts/([a-z0-9-]+)#\^(s[0-9]+)\|((?:[0-9]{2,}:)?[0-9]{2,}:[0-9]{2})\]\]")
@@ -248,9 +252,12 @@ def _insert(content, section, key, block):
 
 
 def _with_announcements(content, entries):
+    recorded = set(re.findall(r"<!-- lecture-asides:history:([0-9a-f]{20}) -->", content))
+    if all(item.key in recorded for item in entries):
+        return content
     for i, item in enumerate(entries):
         content = _insert(content, "history", item.key, _source(item))
-        ranked = comparisons(item, entries[:i])
+        ranked = comparisons(item, [other for other in entries[:i] if other.wording != item.wording])
         # A sole previous announcement in the same category is worth comparing even if
         # the instructor used entirely different words. It remains a suggestion.
         same_kind = [other for _, other in ranked if other.kind == item.kind]
@@ -261,13 +268,26 @@ def _with_announcements(content, entries):
     return content
 
 
-def refresh_course(library, course):
+def _save_page(page, content, updated):
+    if not page.exists():
+        atomic_write(page, updated.encode(), replace=False)
+    elif updated != content:
+        if page.is_symlink() or page.read_text(encoding="utf-8") != content:
+            raise ValueError("The course page changed during review. Reopen it to include the latest edits.")
+        atomic_write(page, updated.encode())
+
+
+def review_course(library, course):
     page = course_page(library, course)
     with lock(page.parent):
         content = _read_page(page, course)
-        updated = _with_announcements(content, announcements(library, course))
-        if updated != content or not page.exists():
-            atomic_write(page, updated.encode())
+        entries = announcements(library, course)
+        _save_page(page, content, _with_announcements(content, entries))
+    return page, entries
+
+
+def refresh_course(library, course):
+    page, _ = review_course(library, course)
     return page
 
 
@@ -288,6 +308,5 @@ def confirm_change(library, course, previous_key, effective_key, scope, action):
         block = (f"- [ ] {plain(action)} **({plain(scope)})** · {_citations(effective)}\n\n"
                  f"Previously recorded\n\n{_source(previous)}\n\nConfirmed source\n\n{_source(effective)}")
         updated = _insert(updated, "confirmed", identity, block)
-        if updated != content:
-            atomic_write(page, updated.encode())
+        _save_page(page, content, updated)
     return page
