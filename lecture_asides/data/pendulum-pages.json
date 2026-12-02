@@ -1,0 +1,31 @@
+{
+  "1": {
+    "title": "Measuring a pendulum",
+    "notes": [
+      "Measure the length from the pivot to the center of the bob.",
+      "Time ten complete oscillations and divide the elapsed time by ten. Count a return only when the bob reaches the same position moving in the same direction."
+    ],
+    "importance": "",
+    "visual": "The suspended bob is displaced to the right of the dashed vertical equilibrium line. L labels the pivot-to-center length along the string.",
+    "problems": []
+  },
+  "2": {
+    "title": "Uncertainty calculation",
+    "notes": [
+      "The ten-oscillation timing is 18.0 s with an uncertainty of ±0.2 s. Report the period and its uncertainty in seconds.",
+      "Compare an ideal timing with a consistently late stop to explain the direction of the measurement error."
+    ],
+    "importance": "The two exercises distinguish a numerical uncertainty calculation from explaining how a timing bias changes a result.",
+    "visual": "",
+    "problems": [
+      {
+        "identifier": "Q1",
+        "description": "Complete the uncertainty calculation for the pendulum period from the ten-oscillation time."
+      },
+      {
+        "identifier": "Q2",
+        "description": "Explain how measurement error affects the period when the stopwatch is consistently stopped late."
+      }
+    ]
+  }
+}

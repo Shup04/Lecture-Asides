@@ -22,4 +22,4 @@ lecture-asides-desktop = "lecture_asides.gui:main"
 packages = ["lecture_asides"]
 
 [tool.setuptools.package-data]
-lecture_asides = ["data/*.json", "data/*.mp3"]
+lecture_asides = ["data/*.json", "data/*.mp3", "data/*.pdf"]
