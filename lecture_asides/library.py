@@ -41,10 +41,10 @@ def get_json(path):
 
 
 @contextmanager
-def lock(directory):
+def lock(directory, *, blocking=False):
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
         os.close(fd)
@@ -127,7 +127,8 @@ class Lecture:
 
     def _transcript_files(self):
         files = {name: self.state / name for name in
-                 ("transcript.json", "analysis.json", "Transcripts.sha256", "Transcripts.generated.md")}
+                 ("transcript.json", "analysis.json", "speech-checkpoint.json", "alignment-checkpoint.json",
+                  "Transcripts.sha256", "Transcripts.generated.md")}
         files["transcript.md"] = subdir(self.library.vault, "Transcripts") / f"{self.id}.md"
         for path in (*files.values(), self._transcript_trash):
             if path.is_symlink() or (path.exists() and not path.is_file()):

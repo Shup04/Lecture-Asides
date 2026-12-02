@@ -41,9 +41,11 @@ def transcript_markdown(lecture, segments, analysis=None):
         lines.append("")
     lines.extend(["## Transcript", ""])
     for segment in segments:
-        time = timestamp(segment["start"])
-        lines.append(f"[{time}](#audio-time={time}) **{plain(segment['speaker'])}** — "
-                     f"{plain(segment['text'])} ^{segment['id']}")
+        parts = []
+        for turn in segment.get("turns") or [segment]:
+            time = timestamp(turn["start"])
+            parts.append(f"[{time}](#audio-time={time}) **{plain(turn['speaker'])}** — {plain(turn['text'])}")
+        lines.append(" · ".join(parts) + f" ^{segment['id']}")
         lines.append("")
     return "\n".join(lines)
 

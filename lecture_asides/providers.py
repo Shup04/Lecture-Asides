@@ -128,6 +128,10 @@ def transcribe(media: Path, *, diarize=True, on_progress=None) -> list[dict]:
             raise RuntimeError("WhisperX did not produce the expected transcript JSON.")
         payload = json.loads(result_file.read_text(encoding="utf-8"))
 
+    return transcript_segments(payload, diarize)
+
+
+def transcript_segments(payload, diarize=False):
     segments = []
     voices = {}
     for raw in payload["segments"]:
@@ -140,6 +144,29 @@ def transcribe(media: Path, *, diarize=True, on_progress=None) -> list[dict]:
     if not segments:
         raise ValueError("WhisperX found no speech. Check the audio or selected microphone.")
     return segments
+
+
+def apply_speakers(segments, payload):
+    """Enrich checkpoint blocks while keeping their text, timestamps and citation IDs."""
+    raw_segments = payload["segments"]
+    if len(raw_segments) != len(segments):
+        raise ValueError("Speaker results did not match the saved speech transcript.")
+    voices = {}
+    result = []
+    for block, raw in zip(segments, raw_segments):
+        if (block["text"], block["start"], block["end"]) != (raw["text"], raw["start"], raw["end"]):
+            raise ValueError("Speaker results did not match the saved speech transcript.")
+        turns = []
+        for start, end, voice, text in _turns(raw, True):
+            speaker = "Unknown"
+            if voice and voice != "Unknown":
+                speaker = voices.setdefault(voice, f"Speaker {len(voices) + 1}")
+            turns.append({"start": start, "end": end, "text": text, "speaker": speaker})
+        if len(turns) == 1:
+            result.append(dict(block, speaker=turns[0]["speaker"]))
+        else:
+            result.append(dict(block, speaker="Unknown", turns=turns))
+    return result
 
 
 INSTRUCTIONS = """
@@ -234,7 +261,7 @@ def extract_notes(segments: list[dict], *, client=None, model=None) -> dict:
         except ImportError:
             raise RuntimeError("Install the OpenAI Python SDK to generate notes.") from None
         client = OpenAI()
-    content = [{k: s[k] for k in ("id", "speaker", "text")} for s in segments]
+    content = [{k: s[k] for k in ("id", "speaker", "text", "turns") if k in s} for s in segments]
     try:
         response = client.responses.create(
             model=model or os.environ.get("LECTURE_ASIDES_NOTES_MODEL", "gpt-5.4-mini"),
