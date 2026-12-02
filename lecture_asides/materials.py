@@ -269,7 +269,7 @@ def _export(lecture, material, reviews):
     return destination
 
 
-def analyze_pages(lecture, material, first, last, *, api_key=None, progress=None, client=None):
+def analyze_pages(lecture, material, first, last, *, api_key=None, progress=None, client=None, allow_remote=True):
     """Each uncached page uses one image request and is saved before the next request."""
     if (type(first) is not int or type(last) is not int or not 1 <= first <= last <= material.pages
             or last - first + 1 > MAX_PAGES):
@@ -281,6 +281,8 @@ def analyze_pages(lecture, material, first, last, *, api_key=None, progress=None
         output = None
         for done, page in enumerate(range(first, last + 1), 1):
             if page not in results:
+                if not allow_remote:
+                    raise ValueError("The saved analysis changed. Review the selected pages and confirm which images to send.")
                 image = preview_page(lecture, material, page)
                 if client is None:
                     key = api_key or os.environ.get("OPENAI_API_KEY")

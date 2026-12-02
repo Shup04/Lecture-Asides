@@ -121,6 +121,18 @@ class MaterialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             materials.page_notes_path(self.lecture, item)
 
+    def test_cache_only_review_never_uploads_after_another_window_changes_the_cache(self):
+        item = materials.attach(self.lecture, self.pdf)
+        client = Mock()
+        client.responses.create.return_value = response()
+        materials.analyze_pages(self.lecture, item, 1, 1, client=client)
+        client.reset_mock()
+        materials.analyze_pages(self.lecture, item, 1, 1, client=client, allow_remote=False)
+        (item.pdf.parent / ".analysis.json").unlink()
+        with self.assertRaisesRegex(ValueError, "saved analysis changed"):
+            materials.analyze_pages(self.lecture, item, 1, 1, client=client, allow_remote=False)
+        client.responses.create.assert_not_called()
+
     @unittest.skipUnless(shutil.which("libreoffice"), "LibreOffice Impress required")
     def test_powerpoint_render_preserves_entire_diagram_and_text(self):
         doc = self.directory / "Circuit.fodp"
