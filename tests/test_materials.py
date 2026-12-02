@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -70,6 +71,25 @@ class MaterialTests(unittest.TestCase):
         other = self.lecture.library.create("Different lecture", "")
         with self.assertRaises(ValueError):
             materials.preview_page(other, item, 2)
+
+    def test_whole_deck_can_stop_after_a_page_and_omit_boilerplate(self):
+        draw_pdf(self.pdf, count=60)
+        item = materials.attach(self.lecture, self.pdf)
+        cancelled = threading.Event()
+        client = Mock()
+        agenda = dict(title="Agenda", notes=[], visual="", importance="", problems=[])
+        client.responses.create.side_effect = [SimpleNamespace(status="completed", output_text=json.dumps(agenda)),
+                                               response()]
+        with self.assertRaisesRegex(RuntimeError, "Stopped visual analysis"):
+            materials.analyze_pages(self.lecture, item, 1, 60, client=client, cancel_event=cancelled,
+                                    progress=lambda *_: cancelled.set())
+        self.assertEqual(client.responses.create.call_count, 1)
+        self.assertEqual(set(materials.analyzed_pages(self.lecture, item)), {1})
+        note = materials.analyze_pages(self.lecture, item, 1, 2, client=client)
+        self.assertEqual(client.responses.create.call_count, 2)
+        self.assertNotIn("## Page 1", note.read_text())
+        self.assertIn("## Page 2", note.read_text())
+        self.assertIn("2 of 60 pages", note.read_text())
 
     def test_chapter_range_sends_only_requested_page_images_and_can_resume(self):
         item = materials.attach(self.lecture, self.pdf, kind="textbook")

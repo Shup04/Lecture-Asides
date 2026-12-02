@@ -15,7 +15,6 @@ from .library import atomic_write, get_json, lock, put_json, subdir
 from .markdown import plain
 
 
-MAX_PAGES = 24
 _ID = re.compile(r"[a-z0-9-]+-[0-9a-f]{16}")
 _KINDS = {"slides", "textbook"}
 
@@ -245,7 +244,8 @@ def _export(lecture, material, reviews):
     destination = page_notes_path(lecture, material)
     folder = _directory(lecture, material)
     link = f"Materials/{lecture.id}/{material.id}/source.pdf"
-    ordered = sorted(reviews.items())
+    ordered = [(n, data) for n, data in sorted(reviews.items()) if data["importance"].strip()
+               or any(point.strip() for point in data["notes"]) or data["visual"].strip() or data["problems"]]
     lines = [f"# {plain(material.title)}", "", f"{plain(lecture.metadata['title'])} · {material.kind.capitalize()}",
              "", f"Visual notes cover {len(reviews)} of {material.pages} pages.", ""]
     key_pages = [(n, data["importance"]) for n, data in ordered if data["importance"].strip()]
@@ -254,6 +254,8 @@ def _export(lecture, material, reviews):
         for n, reason in key_pages:
             lines.append(f"- [[{link}#page={n}|Page {n}]] · {plain(reason)}")
         lines.append("")
+    if not ordered:
+        lines.append("The analyzed pages contain no substantive study points.")
     for n, data in ordered:
         lines.extend([f"## Page {n} · {plain(data['title'])}", "",
                       f"[[{link}#page={n}|View original page {n}]] ^page-{n}", ""])
@@ -277,17 +279,19 @@ def _export(lecture, material, reviews):
     return destination
 
 
-def analyze_pages(lecture, material, first, last, *, api_key=None, progress=None, client=None, allow_remote=True):
+def analyze_pages(lecture, material, first, last, *, api_key=None, progress=None, client=None, allow_remote=True,
+                  cancel_event=None):
     """Each uncached page uses one image request and is saved before the next request."""
-    if (type(first) is not int or type(last) is not int or not 1 <= first <= last <= material.pages
-            or last - first + 1 > MAX_PAGES):
-        raise ValueError(f"Select up to {MAX_PAGES} consecutive pages between 1 and {material.pages}.")
+    if type(first) is not int or type(last) is not int or not 1 <= first <= last <= material.pages:
+        raise ValueError(f"Choose a page range between 1 and {material.pages}.")
     directory = _directory(lecture, material)
     from .folders import refresh_index
     with lock(directory):
         results = analyzed_pages(lecture, material)
         output = None
         for done, page in enumerate(range(first, last + 1), 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Stopped visual analysis. Completed pages are saved.")
             if page not in results:
                 if not allow_remote:
                     raise ValueError("The saved analysis changed. Review the selected pages and confirm which images to send.")
