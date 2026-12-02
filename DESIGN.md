@@ -1,6 +1,6 @@
 # Lecture workspace
 
-The reading pane has one title and four page tabs. Remarks puts the statement first, followed by its scope and the speaker’s exact words. Keep replay and transcript navigation together with each quotation.
+The reading pane has one title and four page tabs. Use each takeaway as a heading. Keep its scope and study implication visible, with the original quotations under a source count that opens on demand. Put replay and transcript navigation beside the quotation they belong to.
 
 Use the desktop palette for the reading surface, sidebar, text, selection, accent, and focus. The native host supplies GTK colors and observes theme changes. Without a host palette, the web components use CSS system colors and the device’s light or dark preference. Forced-color mode takes precedence.
 

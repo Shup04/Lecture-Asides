@@ -101,7 +101,11 @@ In Obsidian’s vault manager, choose **Open folder as vault** and select the sa
 
 You can edit the Markdown. If exporting a correction would overwrite your edits, the app saves the newly generated text as a separate draft. Transcript citations open the corresponding passage in Obsidian. For clickable audio timestamps in Obsidian, install the optional community plugin. [Audio Timestamp Player](https://community.obsidian.md/plugins/audio-timestamp-player)
 
-**Lecture notes.** The app sends the full transcript in a single API request so later corrections can qualify earlier statements. The model’s context limit applies. Successful responses are cached locally. To change models, set `LECTURE_ASIDES_NOTES_MODEL` or `LECTURE_ASIDES_VISION_MODEL`. Both need support for Structured Outputs, and the vision model also needs image input. For older lectures, **Generate notes** on the empty Remarks page (or `lecture-asides notes LECTURE_ID --upgrade`) offers a paid update while retaining the earlier analysis.
+**Reading remarks.** Scan the takeaways and their scope, then expand a source count to check the wording. A replay timestamp starts the recording at that quote. **Transcript** opens the surrounding conversation and highlights the passage. The desktop reader also groups matching quotes in older Keynotes pages as soon as you open them. This uses the saved Markdown and needs no API call.
+
+In the default workspace, a bullet in **Full notes** or **Keynotes** with three or more timestamps ends with a count. Expand it to jump to any of the cited passages.
+
+**Generating lecture notes.** The app sends the full transcript in a single API request so later corrections can qualify earlier statements. The model’s context limit applies. Successful responses are cached locally. To change models, set `LECTURE_ASIDES_NOTES_MODEL` or `LECTURE_ASIDES_VISION_MODEL`. Both need support for Structured Outputs, and the vision model also needs image input. For older lectures, **Generate notes** on the empty Remarks page (or `lecture-asides notes LECTURE_ID --upgrade`) offers a paid update while retaining the earlier analysis.
 
 **Course changes.** Assign the same course to two lectures and generate their notes. In **Lecture actions → Course changes**, compare announcements side by side with their quotes and timestamps. Choose which statement applies to your section and confirm the task to add it to the course’s `What changed.md`. Comparing the saved statements runs locally.
 
