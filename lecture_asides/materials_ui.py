@@ -2,6 +2,7 @@
 
 from functools import partial
 from math import ceil
+from threading import Event
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -42,6 +43,7 @@ class MaterialsWindow(tk.Toplevel):
         self.page = 1
         self.notes = {}
         self.busy = False
+        self.stop_event = None
         self.requested_source = None
         self.original = self.image = None
         self.last_directory = None
@@ -142,6 +144,7 @@ class MaterialsWindow(tk.Toplevel):
 
         def complete(outcome):
             self.busy = False
+            self.stop_event = None
             self.progress.stop()
             self.progress.pack_forget()
             value, error = outcome
@@ -170,8 +173,14 @@ class MaterialsWindow(tk.Toplevel):
         for widget in (self.add_slides, self.add_reference):
             widget.configure(state="disabled" if self.busy else "normal")
         self.picker.configure(state="readonly" if self.documents and not self.busy else "disabled")
-        for widget in (self.first, self.last, self.analyze_btn, self.page_field, self.go_btn):
+        for widget in (self.first, self.last, self.page_field, self.go_btn):
             widget.configure(state="normal" if available else "disabled")
+        if self.stop_event is not None:
+            self.analyze_btn.configure(text="Stop after current page", command=self.stop_analysis,
+                                       state="disabled" if self.stop_event.is_set() else "normal")
+        else:
+            self.analyze_btn.configure(text="Generate visual notes…", command=self.analyze,
+                                       state="normal" if available else "disabled")
         self.back.configure(state="normal" if available and self.page > 1 else "disabled")
         self.forward.configure(state="normal" if available and self.page < self.material.pages else "disabled")
         has_notes = available and self.public_path and self.public_path.is_file()
@@ -238,7 +247,7 @@ class MaterialsWindow(tk.Toplevel):
         self.page = 1
         self.count.configure(text=f"of {self.material.pages}")
         self.entry(self.first, 1)
-        self.entry(self.last, min(self.material.pages, materials.MAX_PAGES) if self.material.kind == "slides" else 1)
+        self.entry(self.last, self.material.pages if self.material.kind == "slides" else 1)
         self.goto(page)
 
     def goto(self, page, *, ready_message=None):
@@ -309,10 +318,10 @@ class MaterialsWindow(tk.Toplevel):
         material = self.material
         try:
             first, last = int(self.first.get()), int(self.last.get())
-            if not 1 <= first <= last <= material.pages or last-first+1 > materials.MAX_PAGES:
+            if not 1 <= first <= last <= material.pages:
                 raise ValueError
         except ValueError:
-            self.status.configure(text=f"Choose up to {materials.MAX_PAGES} consecutive pages between 1 and {material.pages}.")
+            self.status.configure(text=f"Choose a page range between 1 and {material.pages}.")
             return
         pending = sum(i not in self.notes for i in range(first, last+1))
 
@@ -334,13 +343,16 @@ class MaterialsWindow(tk.Toplevel):
         if pending and not messagebox.askokcancel(
                 "Generate visual notes with OpenAI",
                 f"Send rendered page images from “{material.title}”, pages {first}–{last}, to the OpenAI API? "
-                f"{pending} pages need analysis. API usage is billed to your account.", parent=self):
+                f"{last-first+1} selected, {pending} uncached. API usage is billed to your account.", parent=self):
             return
+        cancel_event = Event()
+        self.stop_event = cancel_event
 
         def show_progress(completed, total):
             self.progress.stop()
             self.progress.configure(mode="determinate", maximum=total, value=completed)
-            self.status.configure(text=f"Processed {completed} of {total} selected pages…")
+            if not cancel_event.is_set():
+                self.status.configure(text=f"Processed {completed} of {total} selected pages…")
 
         def progress(completed, total):
             self.app.events.put(partial(show_progress, completed, total))
@@ -352,8 +364,15 @@ class MaterialsWindow(tk.Toplevel):
         message = f"Generating visual notes for pages {first}–{last}…" if pending else "Exporting saved page analysis…"
         self.run(message,
                  lambda: materials.analyze_pages(self.lecture, material, first, last,
-                                                 api_key=key, progress=progress, allow_remote=bool(pending)),
+                                                 api_key=key, progress=progress, allow_remote=bool(pending),
+                                                 cancel_event=cancel_event),
                  analyzed)
+
+    def stop_analysis(self):
+        if self.stop_event is not None:
+            self.stop_event.set()
+            self.status.configure(text="Stopping after the current page finishes…")
+            self.controls()
 
     def open_in_obsidian(self):
         self.app.open_obsidian_page(materials.page_notes_path(self.lecture, self.material))

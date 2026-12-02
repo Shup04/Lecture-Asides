@@ -130,3 +130,40 @@ class MaterialsWindowTests(unittest.TestCase):
             self.wait()
         self.assertEqual(self.window.page, 2)
         self.assertIsNotNone(self.window.original)
+
+    def test_whole_60_slide_deck_and_stopping_after_the_current_page(self):
+        from test_materials import draw_pdf
+
+        draw_pdf(self.source, count=60)
+        self.attach()
+        self.assertEqual((self.window.first.get(), self.window.last.get()), ("1", "60"))
+        self.app.notes_api_key = "test-only"
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def recognize(client, image, kind, page):
+            started.set()
+            if not release.wait(4):
+                raise RuntimeError("Timed out waiting for Stop")
+            return dict(title=f"Slide {page}", notes=["Studied."], importance="", visual="", problems=[])
+
+        with patch("lecture_asides.materials_ui.messagebox.askokcancel", return_value=True) as confirm, \
+             patch("lecture_asides.materials._review_image", side_effect=recognize) as analyze, \
+             patch.dict(sys.modules, {"openai": Mock()}):
+            self.window.analyze_btn.invoke()
+            self.assertIn("60 selected, 60 uncached", confirm.call_args.args[1])
+            self.assertTrue(started.wait(3))
+            self.assertEqual(self.window.analyze_btn.cget("text"), "Stop after current page")
+            self.window.analyze_btn.invoke()
+            self.assertTrue(self.window.stop_event.is_set())
+            release.set()
+            self.wait()
+            self.assertEqual(analyze.call_count, 1)
+            self.assertIn("stopped", self.window.status.cget("text").lower())
+            self.assertEqual(list(self.window.notes), [1])
+            self.assertTrue(self.window.public_path.is_file())
+            self.window.entry(self.window.last, 2)
+            self.window.analyze_btn.invoke()
+            self.wait()
+            self.assertIn("2 selected, 1 uncached", confirm.call_args.args[1])
+            self.assertEqual([call.args[-1] for call in analyze.call_args_list], [1, 2])
