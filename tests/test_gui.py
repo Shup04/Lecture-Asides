@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import textwrap
 import time
@@ -10,8 +11,9 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from lecture_asides.desktop import TranscriptionCancelled
+from lecture_asides import jobs
 from lecture_asides.gui import App, show_setup
+from lecture_asides.library import get_json, put_json
 
 
 @unittest.skipUnless(os.environ.get("LECTURE_ASIDES_GUI_TESTS") == "1", "desktop interaction tests are opt-in")
@@ -35,93 +37,135 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(self.app.jobs)
         self.root.update()
 
-    def test_receives_live_stage_and_segment_progress_before_completion(self):
-        lecture = self.app.desktop.library.create("Progress test", "")
-        audio = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
-        shutil.copyfile(audio, lecture.media / "audio.mp3")
-        self.app.refresh(lecture.id)
-        panel = self.app.progress_panel
-        test_dir = self.app.desktop.library.vault.parent
-        tool = test_dir / "whisperx"
-        tool.write_text(textwrap.dedent("""\
-            #!/usr/bin/env python3
-            import json, os, sys, time
+    def queue_fixture(self):
+        library = self.app.desktop.library
+        lecture = library.create("Queued lecture", "")
+        media = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
+        shutil.copyfile(media, lecture.media / "audio.mp3")
+        directory = library.vault.parent
+        # The worker discovers the interpreter next to the installed whisperx command.
+        executable = directory / "whisperx"
+        executable.touch()
+        executable.chmod(0o755)
+        engine = directory / "python"
+        engine.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""
+            import json, sys, time
             from pathlib import Path
-            def await_ui(name):
-                deadline = time.monotonic() + 6
-                while not (Path(os.environ['UI_GATES']) / name).exists() and time.monotonic() < deadline:
-                    time.sleep(0.02)
-            print("Performing transcription...", flush=True)
-            print("Progress: 42.50%...", flush=True)
-            await_ui("speech")
-            print("Performing diarization...", flush=True)
-            await_ui("speakers")
-            out = Path(sys.argv[sys.argv.index("--output_dir") + 1]) / "audio.json"
-            out.write_text(json.dumps({"segments": [{"start": 0, "end": 2, "speaker": "A", "text": "Welcome"}]}))
+            phase = sys.argv[2]
+            root = Path(sys.argv[0]).parent
+            work = Path(sys.argv[5])
+            if phase == "speech":
+                (work / "progress.json").write_text(json.dumps(["transcribing", 42.5]))
+            deadline = time.monotonic() + 12
+            while not (root / phase).exists() and time.monotonic() < deadline:
+                time.sleep(.03)
+            block = {"start": 0, "end": 2, "text": "Welcome", "speaker": "A"}
+            (work / "output.json").write_text(json.dumps({"language": "en", "segments": [block]}))
         """))
-        tool.chmod(0o755)
-        with patch.dict(os.environ, PATH=f"{test_dir}:{os.environ['PATH']}", UI_GATES=str(test_dir)):
-            self.app.start_transcription(lecture.id, True)
-            try:
-                for expected, gate in [("42.5%", "speech"), ("Distinguishing speakers", "speakers")]:
-                    deadline = time.monotonic() + 4
-                    while expected not in panel.phase.cget("text") and time.monotonic() < deadline:
-                        self.root.update()
-                        time.sleep(0.02)
-                    self.assertIn(expected, panel.phase.cget("text"))
-                    self.assertTrue(panel.winfo_ismapped())
-                    if gate == "speech":
-                        self.assertEqual(float(panel.bar["value"]), 42.5)
-                    else:
-                        self.assertEqual(str(panel.bar["mode"]), "indeterminate")
-                    self.assertIn("elapsed", panel.detail.cget("text"))
-                    (test_dir / gate).touch()
-            finally:
-                for gate in ("speech", "speakers"):
-                    (test_dir / gate).touch()
-                self.wait_for_jobs()
+        engine.chmod(0o755)
+        self.app.refresh(lecture.id)
+        path = patch.dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+        def release():
+            for stage in ("speech", "align", "speakers"):
+                (directory / stage).touch()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and any(
+                job["status"] in jobs.ACTIVE for job in jobs.list_jobs(library)
+            ):
+                time.sleep(.05)
+        self.addCleanup(release)
+        return lecture, directory
+
+    def wait_for_queue(self, condition, timeout=7):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.root.update()
+            self.app.poll_queue(force=True)
+            if condition():
+                return
+            time.sleep(.04)
+        self.fail(f"Queue condition timed out: {self.app.background}")
+
+    def test_progress_and_readable_speech_before_labels_finish(self):
+        lecture, gates = self.queue_fixture()
+        (gates / "align").touch()
+        self.app.start_transcription(lecture.id, True)
+        panel = self.app.progress_panel
+        self.wait_for_queue(lambda: "42.5%" in panel.phase.cget("text"))
+        self.assertEqual(float(panel.bar["value"]), 42.5)
+        self.assertIn("elapsed", panel.detail.cget("text"))
+        (gates / "speech").touch()
+        self.wait_for_queue(lambda: "Distinguishing speakers" in panel.phase.cget("text"))
+        self.assertIn("Welcome", self.app.reader.text.get("1.0", "end"))
+        self.assertEqual(str(panel.bar["mode"]), "indeterminate")
+        (gates / "speakers").touch()
+        self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "completed")
         self.assertFalse(panel.winfo_ismapped())
         self.assertIn("Transcript ready", self.app.status.cget("text"))
+
+    def test_cancel_and_retry_from_queue_window(self):
+        lecture, gates = self.queue_fixture()
+        self.app.start_transcription(lecture.id, False)
+        self.app.show_queue()
+        self.app.queue_view.cancel_btn.invoke()
+        self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "cancelled")
+        self.assertTrue((lecture.media / "audio.mp3").is_file())
+        self.assertEqual(self.app.queue_view.retry_btn.cget("state"), "normal")
+        (gates / "speech").touch()
+        self.app.queue_view.retry_btn.invoke()
+        self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "completed")
+        self.assertEqual(self.app.queue_view.retry_btn.cget("text"), "Add speaker labels")
+        for stage in ("align", "speakers"):
+            (gates / stage).touch()
+        self.app.queue_view.retry_btn.invoke()
+        self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "completed"
+                            and self.app.background[lecture.id]["diarize"])
+
+    def test_close_and_reopen_reattaches_to_same_worker(self):
+        lecture, gates = self.queue_fixture()
+        self.app.start_transcription(lecture.id, False)
+        self.wait_for_queue(lambda: self.app.progress_panel.identifier == lecture.id)
+        started = self.app.background[lecture.id]["queued_at"]
+        self.app.close()
+        self.assertTrue(self.app.closed)
+        self.root = tk.Tk()
+        self.app = App(self.root, lecture.library.vault)
+        self.addCleanup(self.app.close)
+        self.assertEqual(self.app.background[lecture.id]["queued_at"], started)
+        self.assertEqual(self.app.progress_panel.identifier, lecture.id)
+        (gates / "speech").touch()
+        self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "completed")
         self.assertIn("Welcome", self.app.reader.text.get("1.0", "end"))
 
-    def stalled_transcription(self, identifier, diarize, *, progress, cancel_event):
-        if cancel_event.wait(4):
-            raise TranscriptionCancelled()
-        raise RuntimeError("test worker timed out")
+    def test_notes_available_when_a_different_lecture_finishes(self):
+        lecture, gates = self.queue_fixture()
+        other = self.app.desktop.library.create("Currently reading", "")
+        self.app.start_transcription(lecture.id, False)
+        self.app.refresh(other.id)
+        (gates / "speech").touch()
+        self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "completed")
+        self.assertEqual(self.app.selected, other.id)
+        index = next(i for i, row in enumerate(self.app.rows) if row.id == lecture.id)
+        self.app.library_list.selection_clear(0, "end")
+        self.app.library_list.selection_set(index)
+        self.app.on_select(None)
+        self.app.open_tab("Notes")
+        actions = [w.cget("text") for w in self.app.content.winfo_children() if isinstance(w, tk.Button)]
+        self.assertIn("Generate notes…", actions)
 
-    def test_cancel_keeps_audio_and_allows_retry(self):
-        lecture = self.app.desktop.library.create("Cancel test", "")
-        audio = lecture.media / "audio.mp3"
-        fixture = Path(__file__).resolve().parents[1] / "lecture_asides/data/physics-lab.mp3"
-        shutil.copyfile(fixture, audio)
-        self.app.refresh(lecture.id)
-        with patch.object(self.app.desktop, "transcribe", self.stalled_transcription):
-            self.app.start_transcription(lecture.id, True)
-            self.app.progress_panel.cancel_button.invoke()
+    def test_switch_vault_closes_previous_course_review(self):
+        self.app.show_course_changes()
+        review = self.root.nametowidget("course_review")
+        root = self.app.desktop.library.vault.parent
+        target = root / "Other vault"
+        with patch("lecture_asides.gui.choose_path", return_value=target), \
+             patch("lecture_asides.gui.preference_file", return_value=root / "preferences" / "vault"):
+            self.app.choose_vault()
             self.wait_for_jobs()
-        self.assertIn("cancelled", self.app.status.cget("text"))
-        self.assertEqual(audio.read_bytes(), fixture.read_bytes())
-        with patch.object(self.app.desktop, "transcribe", return_value="") as retry:
-            self.app.start_transcription(lecture.id, False)
-            self.wait_for_jobs()
-            self.assertTrue(retry.called)
-
-    def test_close_can_keep_working_or_stop_the_job_and_exit(self):
-        lecture = self.app.desktop.library.create("Close test", "")
-        self.app.refresh(lecture.id)
-        with patch.object(self.app.desktop, "transcribe", self.stalled_transcription):
-            self.app.start_transcription(lecture.id, False)
-            with patch("lecture_asides.gui.messagebox.askyesno", side_effect=[False, True]):
-                self.app.close()
-                self.assertFalse(self.app.transcription_cancel.is_set())
-                self.app.close()
-            self.assertEqual(self.root.state(), "withdrawn")
-            deadline = time.monotonic() + 3
-            while not self.app.closed and time.monotonic() < deadline:
-                self.root.update()
-                time.sleep(0.02)
-        self.assertTrue(self.app.closed)
-        self.assertFalse(self.app.jobs)
+        self.assertEqual(self.app.desktop.library.vault, target)
+        self.assertFalse(review.winfo_exists())
 
     def test_sample_navigation_and_audio(self):
         self.app.sample()
@@ -158,8 +202,43 @@ class WindowTest(unittest.TestCase):
         dialogs = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
         self.assertEqual(len(dialogs), 1)
         self.assertEqual(dialogs[0].title(), "Record lecture")
+        frame, = dialogs[0].winfo_children()
+        check, = [w for w in frame.winfo_children() if isinstance(w, tk.Button) and w.cget("text") == "Check microphone"]
+        with patch("lecture_asides.markers.microphone_check", return_value="Sound detected · peak -12 dBFS") as mic:
+            check.invoke()
+            self.wait_for_jobs()
+            mic.assert_called_once_with()
+        self.assertTrue(any(isinstance(w, tk.Label) and "peak -12" in w.cget("text") for w in frame.winfo_children()))
         dialogs[0].destroy()
         self.assertFalse(self.app.rows)
+
+    def test_marker_replays_lead_in_and_focuses_the_marked_passage(self):
+        from tkinter import ttk
+        from lecture_asides.marker_review import segment_at
+        self.app.sample()
+        self.wait_for_jobs()
+        lecture = self.app.desktop.library.open(self.app.selected)
+        put_json(lecture.state / "markers.json", [3.0, 22.0])
+        expected = segment_at(get_json(lecture.state / "transcript.json"), 22)["id"]
+        self.app.show_markers()
+        dialog, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+        frame, = dialog.winfo_children()
+        table, = [w for w in frame.winfo_children() if isinstance(w, ttk.Treeview)]
+        table.selection_set("1")
+        replay, = [w for w in frame.winfo_children() if isinstance(w, tk.Button)]
+        with patch.object(self.app, "play_at") as play, patch.object(self.app, "jump_to", wraps=self.app.jump_to) as jump:
+            replay.invoke()
+            play.assert_called_once_with(7.0)
+            jump.assert_called_once_with(expected)
+        self.assertTrue(self.app.reader.text.tag_ranges("target"))
+
+    def test_assign_course_to_existing_lecture(self):
+        lecture = self.app.desktop.library.create("Existing lecture", "")
+        self.app.refresh(lecture.id)
+        with patch("lecture_asides.gui.simpledialog.askstring", return_value="Physics"):
+            self.app.assign_course()
+        self.assertEqual(self.app.row.course, "Physics")
+        self.assertEqual(self.app.desktop.library.open(lecture.id).metadata["course"], "Physics")
 
     def test_delete_keeps_notes_and_restore_reconnects_citation(self):
         self.app.sample()

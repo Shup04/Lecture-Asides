@@ -1,6 +1,5 @@
 """Replay recording bookmarks and show their context in the transcript."""
 
-import tkinter as tk
 from tkinter import ttk
 
 from .gui import MUTED, button, label

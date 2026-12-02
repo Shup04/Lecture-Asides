@@ -7,20 +7,22 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import font, messagebox, ttk
+from tkinter import font, messagebox, simpledialog, ttk
 
-from . import obsidian
+from . import jobs as transcriptions, obsidian
 from .chooser import choose_path
 from .demo import load_demo
-from .desktop import Desktop, TranscriptionCancelled
+from .desktop import Desktop
 from .library import atomic_write
 from .markdown import timestamp
 from .player import Player
+from .preferences import preference_file, preferred_vault
 from .providers import PROGRESS_STAGES
 from .reader import Reader
 from .setup_ui import show_setup
@@ -35,22 +37,7 @@ MUTED = "#b8aaa0"
 ACCENT = "#f2b482"
 INK = "#271b12"
 TABS = {"Keynotes": "Keynotes", "Notes": "Full notes", "Transcripts": "Transcript"}
-
-
-def preference_file():
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return config / "lecture-asides" / "vault"
-
-
-def preferred_vault():
-    if value := os.environ.get("LECTURE_ASIDES_VAULT"):
-        return Path(value)
-    try:
-        if value := preference_file().read_text().strip():
-            return Path(value)
-    except FileNotFoundError:
-        pass
-    return Path.home() / "Documents" / "Lecture Asides"
+ACTIVE_JOBS = transcriptions.ACTIVE
 
 
 def button(parent, text, command, *, primary=False, flat=False):
@@ -83,46 +70,41 @@ class TranscriptionPanel(tk.Frame):
         self.detail.grid(row=2, column=0, columnspan=2, sticky="w")
         self.identifier = None
 
-    def begin(self, row, duration):
-        self.identifier = row.id
-        self.stopping = False
-        self.cancel_button.configure(state="normal")
-        self.duration = duration
-        self.started = time.monotonic()
-        self.heading.configure(text=row.title)
-        self.report("loading", None)
-        self.clock()
-
-    def report(self, stage, percent):
-        if self.stopping:
-            return
-        self.last_update = time.monotonic()
-        self.bar.stop()
-        self.phase.configure(text=PROGRESS_STAGES[stage] if percent is None else f"{PROGRESS_STAGES[stage]} · {percent:g}%")
-        if percent is None:
+    def display(self, job, title, duration, waiting):
+        self.identifier = job["lecture_id"]
+        self.heading.configure(text=title)
+        state = job["status"]
+        self.cancel_button.configure(state="disabled" if state == "cancelling" else "normal")
+        percent = job.get("percent") if state == "running" else None
+        phase = PROGRESS_STAGES.get(job.get("stage"), "Preparing transcription")
+        if state == "queued":
+            phase = "Queued"
+        elif state == "cancelling":
+            phase = "Stopping transcription…"
+        self.phase.configure(text=phase if percent is None else f"{phase} · {percent:g}%")
+        if percent is None and str(self.bar["mode"]) != "indeterminate":
             self.bar.configure(mode="indeterminate")
             self.bar.start(60)
-        else:
+        elif percent is not None:
+            self.bar.stop()
             self.bar.configure(mode="determinate", value=percent)
-
-    def stopping_now(self):
-        self.stopping = True
-        self.phase.configure(text="Stopping transcription…")
-        self.cancel_button.configure(state="disabled")
-
-    def clock(self):
-        if not self.identifier:
-            return
-        now = time.monotonic()
-        parts = [f"{timestamp(now - self.started)} elapsed"]
-        if self.duration:
-            parts.append(f"{timestamp(self.duration)} recording")
-        if now - self.last_update >= 60:
-            parts.append(f"Last engine update {timestamp(now - self.last_update)} ago")
+        now = time.time()
+        start = job.get("started_at") or job["queued_at"]
+        parts = [f"{timestamp(max(0, now - start))} elapsed"]
+        if duration:
+            parts.append(f"{timestamp(duration)} recording")
+        if waiting:
+            parts.append(f"{waiting} waiting")
+        if job.get("speech_ready") and job["diarize"]:
+            parts.append("Speech transcript ready")
+        age = now - job["updated_at"]
+        if state == "running" and age >= 60:
+            parts.append(f"Last engine update {timestamp(age)} ago")
         self.detail.configure(text="   ·   ".join(parts))
 
     def finish(self):
         self.bar.stop()
+        self.bar.configure(mode="determinate", value=0)
         self.pack_forget()
         self.identifier = None
 
@@ -138,8 +120,10 @@ class App:
         self.selected = None
         self.tab = "Keynotes"
         self.jobs = {}
-        self.transcription_cancel = None
-        self.closing = False
+        self.background = {}
+        self.next_queue_poll = 0
+        self.next_worker_check = 0
+        self.queue_view = None
         self.closed = False
         self.events = queue.SimpleQueue()
         self.seeking = False
@@ -151,6 +135,7 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._layout()
         self.refresh()
+        self.attach_queue()
         self.timer = root.after(130, self.tick)
 
     def _layout(self):
@@ -191,9 +176,11 @@ class App:
         self.library_list.pack(padx=8, fill="both", expand=True)
         self.library_list.bind("<<ListboxSelect>>", self.on_select)
         tools = tk.Frame(side, bg=SIDE, padx=8, pady=10)
-        tools.pack(side="bottom", fill="x")
+        tools.pack(side="bottom", fill="x", before=self.library_list)
         self.sample_btn = button(tools, "Open sample lecture", self.sample, flat=True)
         self.sample_btn.pack(anchor="w")
+        button(tools, "Transcription queue", self.show_queue, flat=True).pack(anchor="w")
+        button(tools, "Course changes", self.show_course_changes, flat=True).pack(anchor="w")
         self.vault_btn = button(tools, "Vault options ▾", self.vault_menu, flat=True)
         self.vault_btn.pack(anchor="w")
         button(tools, "Setup", lambda: show_setup(self), flat=True).pack(anchor="w")
@@ -224,7 +211,7 @@ class App:
         if indexes and indexes[0] < len(self.rows):
             row = self.rows[indexes[0]]
             if row.id != self.selected:
-                self.select(row)
+                self.refresh(row.id)
 
     def select(self, row):
         if row is None or self.selected != row.id:
@@ -261,7 +248,14 @@ class App:
         title = label(self.main, row.title, 20, bold=True)
         title.pack(fill="x")
         title.bind("<Configure>", lambda e: title.configure(wraplength=max(240, e.width - 3)))
-        label(self.main, "   ·   ".join(filter(None, (row.course, row.date))), 10, MUTED).pack(fill="x", pady=(2, 12))
+        meta = tk.Frame(self.main, bg=BG)
+        meta.pack(fill="x", pady=(2, 8))
+        label(meta, "   ·   ".join(filter(None, (row.course, row.date))), 10, MUTED).pack(side="left")
+        if not row.course:
+            button(meta, "Add course…", self.assign_course, flat=True).pack(side="left", padx=6)
+        from .markers import list_markers
+        if list_markers(self.desktop.library.open(row.id)) or row.status == "recording":
+            button(meta, "Marked moments", self.show_markers, flat=True).pack(side="right")
         if self.player.duration:
             self._audio_bar()
         if row.status in ("recording", "interrupted"):
@@ -269,6 +263,8 @@ class App:
             label(self.main, phrase, 12, ACCENT, True).pack(anchor="w", pady=8)
             if row.status == "interrupted":
                 button(self.main, "Recover recording", lambda: self.stop_record(row.id)).pack(anchor="w")
+            else:
+                button(self.main, "Mark moment", lambda: self.mark_recording(row.id)).pack(anchor="w")
         tabs = tk.Frame(self.main, bg=BG)
         tabs.pack(fill="x", pady=(7, 0))
         for folder, name in TABS.items():
@@ -306,6 +302,8 @@ class App:
             child.destroy()
         self.reader = None
         self.transcript_action = None
+        job = self.background.get(self.selected, {})
+        pending = job.get("status") in ACTIVE_JOBS
         page = self.desktop.read_page(self.selected, folder)
         in_trash = self.row.has_deleted_transcript
         can_open = page is not None and not (folder == "Transcripts" and in_trash)
@@ -313,7 +311,7 @@ class App:
         if folder == "Transcripts" and not in_trash and (page is not None or self.row.has_transcript):
             self.transcript_action = button(self.content, "Delete transcript…", self.delete_transcript, flat=True)
             self.transcript_action.pack(side="bottom", anchor="e", pady=(3, 0))
-            self.transcript_action.configure(state="disabled" if "work" in self.jobs else "normal")
+            self.transcript_action.configure(state="disabled" if "work" in self.jobs or pending else "normal")
         if in_trash and (folder == "Transcripts" or page is None):
             prompt = label(self.content, "This transcript is in the local trash. Restore it to follow citations again.", 12, MUTED)
             prompt.configure(wraplength=390)
@@ -322,13 +320,23 @@ class App:
             self.transcript_action.pack(anchor="w")
             self.transcript_action.configure(state="disabled" if "work" in self.jobs else "normal")
             return
+        if folder == "Transcripts" and job.get("status") in ("failed", "cancelled") and not in_trash:
+            retry = "Retry speaker labels" if job.get("speech_ready") and job["diarize"] else "Retry transcription"
+            button(self.content, retry, lambda: self.start_transcription(self.selected, job["diarize"])).pack(anchor="w")
+            if job.get("error"):
+                message = label(self.content, job["error"], 10, MUTED)
+                message.configure(wraplength=420)
+                message.pack(anchor="w", pady=(2, 5))
         if page is not None:
             family = font.nametofont("TkDefaultFont").actual("family")
             self.reader = Reader(self.content, play_at=self.play_at, jump_to=self.jump_to, font_family=family)
             self.reader.pack(fill="both", expand=True)
             self.reader.show(page)
             return
-        if self.progress_panel.identifier == self.selected:
+        if pending:
+            label(self.content, "This lecture is in the transcription queue.", 11, MUTED).pack(anchor="w", pady=16)
+            return
+        if folder == "Transcripts" and job.get("status") in ("failed", "cancelled"):
             return
         state = self.row.status
         if state in ("recording", "interrupted", "busy"):
@@ -383,7 +391,8 @@ class App:
         self.import_btn.configure(state="disabled" if "work" in self.jobs else "normal")
         self.sample_btn.configure(state="disabled" if "work" in self.jobs else "normal")
         if self.transcript_action is not None:
-            self.transcript_action.configure(state="disabled" if "work" in self.jobs else "normal")
+            busy = self.background.get(self.selected, {}).get("status") in ACTIVE_JOBS
+            self.transcript_action.configure(state="disabled" if busy or "work" in self.jobs else "normal")
         self.status.configure(text=next(reversed(self.jobs.values())) if self.jobs else self.notice)
 
     def task(self, slot, message, work, done):
@@ -404,16 +413,7 @@ class App:
 
     def task_finished(self, slot, done, value, error):
         self.jobs.pop(slot, None)
-        if slot == "work" and self.progress_panel.identifier:
-            self.progress_panel.finish()
-            self.transcription_cancel = None
-        if self.closing:
-            if not self.jobs:
-                self.destroy()
-            return
-        if isinstance(error, TranscriptionCancelled):
-            self.finished("Transcription cancelled · recording saved")
-        elif error is not None:
+        if error is not None:
             self.notice = "Action needs attention"
             self.refresh()
             messagebox.showerror("Lecture Asides", str(error), parent=self.root)
@@ -427,7 +427,7 @@ class App:
                 self.events.get_nowait()()
                 if self.closed:
                     return
-            self.progress_panel.clock()
+            self.poll_queue()
             self.update_player()
         finally:
             if not self.closed:
@@ -467,6 +467,41 @@ class App:
         self.task("capture", "Saving recording…", lambda: self.desktop.stop_recording(identifier),
                   lambda _: self.finished("Recording saved", identifier))
 
+    def mark_recording(self, identifier):
+        from .markers import add_marker
+        try:
+            mark = add_marker(self.desktop.library, identifier)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.notice = str(exc)
+        else:
+            self.notice = f"Marked moment {mark['number']} at {timestamp(mark['seconds'])}"
+        self.controls()
+
+    def show_markers(self):
+        from .marker_review import show_marked_moments
+        if self.selected:
+            show_marked_moments(self, self.desktop.library.open(self.selected))
+
+    def assign_course(self):
+        if not self.selected or self.row.course:
+            return
+        lecture = self.desktop.library.open(self.selected)
+        name = simpledialog.askstring("Add course", f"Course for {self.row.title}", parent=self.root)
+        if not name or not name.strip():
+            return
+        from .courses import assign_course
+        try:
+            assign_course(lecture, name)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.refresh(lecture.id)
+            messagebox.showerror("Add course", str(exc), parent=self.root)
+            return
+        self.finished("Course added", lecture.id)
+
+    def show_course_changes(self):
+        from .course_ui import show_changes
+        show_changes(self)
+
     def dialog(self, title):
         win = tk.Toplevel(self.root, bg=SIDE)
         win.title(title)
@@ -495,6 +530,14 @@ class App:
         course = self.field(frame, "Course (optional)")
         if not source:
             label(frame, "Recording continues if you close this window.", 9, MUTED).pack(anchor="w", pady=(8, 0))
+            level = label(frame, "", 9, MUTED)
+            level.pack(anchor="w")
+            def check_mic():
+                from .markers import microphone_check
+                level.configure(text="Listening for two seconds…")
+                self.task("mic", "Checking microphone…", microphone_check,
+                          lambda result: level.configure(text=result) if level.winfo_exists() else None)
+            button(frame, "Check microphone", check_mic, flat=True).pack(anchor="w")
 
         def submit(_event=None):
             name, subject = title.get().strip(), course.get().strip()
@@ -531,31 +574,84 @@ class App:
             win.destroy()
             self.start_transcription(identifier, use_voices)
 
-        button(frame, "Start transcription", submit, primary=True).pack(anchor="e", pady=(12, 0))
+        label(frame, "The queue keeps working when you close the window.", 9, MUTED).pack(anchor="w")
+        button(frame, "Queue transcription", submit, primary=True).pack(anchor="e", pady=(12, 0))
 
     def start_transcription(self, identifier, use_voices):
-        if "work" in self.jobs:
+        try:
+            transcriptions.enqueue(self.desktop.library, identifier, diarize=use_voices)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            messagebox.showerror("Queue transcription", str(exc), parent=self.root)
             return
-        cancel_event = self.transcription_cancel = threading.Event()
-        panel = self.progress_panel
-        panel.begin(self.row, self.player.duration)
-        panel.pack(fill="x", before=self.body)
-        self.open_tab(self.tab)
+        self.notice = "Transcription queued · you can close this window"
+        self.poll_queue(force=True)
 
-        def report(stage, percent):
-            self.events.put(partial(panel.report, stage, percent))
+    def cancel_transcription(self, identifier=None):
+        identifier = identifier or self.progress_panel.identifier
+        if identifier:
+            try:
+                transcriptions.cancel(self.desktop.library, identifier)
+            except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                messagebox.showerror("Cancel transcription", str(exc), parent=self.root)
+            self.poll_queue(force=True)
 
-        def completed(_):
-            elapsed = timestamp(time.monotonic() - panel.started)
-            self.finished(f"Transcript ready · {elapsed} elapsed", identifier)
+    def attach_queue(self):
+        self.background = {}
+        try:
+            transcriptions.resume(self.desktop.library)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            self.notice = f"Transcription queue: {exc}"
+        self.poll_queue(force=True)
 
-        self.task("work", "Transcribing on this computer…",
-                  lambda: self.desktop.transcribe(identifier, use_voices, progress=report, cancel_event=cancel_event), completed)
+    def poll_queue(self, *, force=False):
+        now = time.monotonic()
+        if not force and now < self.next_queue_poll:
+            return
+        self.next_queue_poll = now + 0.8
+        previous = self.background
+        try:
+            records = transcriptions.list_jobs(self.desktop.library)
+            if now >= self.next_worker_check and any(row["status"] in ACTIVE_JOBS for row in records):
+                self.next_worker_check = now + 12
+                transcriptions.resume(self.desktop.library)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            self.notice = f"Transcription queue: {exc}"
+            self.controls()
+            return
+        self.background = {item["lecture_id"]: item for item in records}
+        for identifier, job in self.background.items():
+            if previous.get(identifier, {}).get("status") in ACTIVE_JOBS and job["status"] not in ACTIVE_JOBS:
+                self.notice = {"completed": "Transcript ready", "failed": "Transcription needs attention · see queue",
+                               "cancelled": "Transcription cancelled · recording saved"}.get(job["status"], job["status"])
+                if job["status"] == "completed" and job.get("started_at") and job.get("finished_at"):
+                    self.notice += f" · {timestamp(max(0, job['finished_at'] - job['started_at']))} elapsed"
+        before = previous.get(self.selected, {})
+        after = self.background.get(self.selected, {})
+        if any(before.get(key) != after.get(key) for key in ("status", "speech_ready")):
+            self.refresh()
+        pending = [item for item in records if item["status"] in ACTIVE_JOBS]
+        if pending:
+            active = next((item for item in pending if item["status"] != "queued"), None)
+            active = active or min(pending, key=lambda item: item["queued_at"])
+            identifier = active["lecture_id"]
+            title = next((row.title for row in self.rows if row.id == identifier), identifier)
+            duration = self.player.duration if identifier == self.selected else None
+            self.progress_panel.display(active, title, duration, len(pending) - 1)
+            if not self.progress_panel.winfo_manager():
+                self.progress_panel.pack(fill="x", before=self.body)
+        elif self.progress_panel.identifier:
+            self.progress_panel.finish()
+        if self.queue_view is not None and self.queue_view.winfo_exists():
+            self.queue_view.update_jobs(records, self.rows)
+        self.controls()
 
-    def cancel_transcription(self):
-        if self.transcription_cancel is not None:
-            self.transcription_cancel.set()
-            self.progress_panel.stopping_now()
+    def show_queue(self):
+        from .queue_ui import QueueWindow
+        if self.queue_view is None or not self.queue_view.winfo_exists():
+            self.queue_view = QueueWindow(self)
+        else:
+            self.queue_view.lift()
+        self.poll_queue(force=True)
 
     def generate(self):
         if "work" in self.jobs:
@@ -616,9 +712,16 @@ class App:
         subprocess.Popen(["xdg-open", str(self.desktop.library.vault)], start_new_session=True)
 
     def obsidian(self):
-        vault = self.desktop.library.vault
         try:
             path = self.desktop.page_path(self.selected, self.tab)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Open in Obsidian", str(exc), parent=self.root)
+            return
+        self.open_obsidian_page(path)
+
+    def open_obsidian_page(self, path):
+        vault = self.desktop.library.vault
+        try:
             uri = obsidian.page_uri(vault, path)
             registered = obsidian.registered_vault(path.parent)
         except (OSError, ValueError) as exc:
@@ -698,9 +801,14 @@ class App:
             prefs = preference_file()
             prefs.parent.mkdir(parents=True, exist_ok=True)
             atomic_write(prefs, os.fsencode(path))
+            course_review = self.root.children.get("course_review")
+            if course_review is not None:
+                course_review.destroy()
             self.desktop = desktop
             self.selected = None
+            self.background = {}
             self.finished("Vault opened")
+            self.attach_queue()
 
         self.task("work", "Choosing an Obsidian vault…",
                   lambda: choose_path(directory=True, initial_directory=initial, parent_xid=parent_xid), selected)
@@ -727,19 +835,7 @@ class App:
         button(frame, "Sync notes now", submit, primary=True).pack(anchor="e")
 
     def close(self):
-        if self.closed or self.closing:
-            return
-        if self.transcription_cancel is not None:
-            if not self.transcription_cancel.is_set() and not messagebox.askyesno(
-                "Close Lecture Asides?", "Stop this transcription and close? Your recording is saved and you can retry later.",
-                parent=self.root,
-            ):
-                return
-            self.closing = True
-            self.root.withdraw()
-            self.cancel_transcription()
-            if not self.jobs:
-                self.destroy()
+        if self.closed:
             return
         if self.jobs:
             messagebox.showinfo("Work in progress", "Let the current operation finish before closing the window.", parent=self.root)
@@ -749,6 +845,7 @@ class App:
     def destroy(self):
         self.closed = True
         self.root.after_cancel(self.timer)
+        self.progress_panel.finish()
         self.player.close()
         self.root.destroy()
 

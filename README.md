@@ -40,6 +40,10 @@ lecture-asides list
 
 Use `pactl list short sources` to see the microphone source names, then pass `--device SOURCE` to `record start` if the default input is wrong. Closing a terminal works. System sleep interrupts capture. After a crash, `record status` identifies interrupted recordings and `record stop ID` attempts to finalize usable audio.
 
+Before recording, **Check microphone** samples two seconds and displays the peak level. During a recording, choose **Mark moment**, use the configured desktop shortcut, or run `lecture-asides mark`. The mark uses the recording’s audio timeline. After class, open **Marked moments** on the lecture and double-click a time to hear the preceding 15 seconds and highlight the nearby transcript passage. You can replay markers as soon as the recording has been saved, even while waiting for a transcript.
+
+On this PC, **Super+Shift+B** marks the active lecture from any workspace. The Noctalia bar shows the recording time beside the clock and confirms each mark for about three seconds. For another Noctalia 5 / Hyprland desktop, run `python3 integrations/install-desktop.py` from the checkout. Use `--offline` when preparing its configuration before login.
+
 For an existing recording, pick a file or pass its path. The importer extracts the first audio track into a local MP3 and keeps the original file. This works in a terminal without opening Obsidian.
 
 ```sh
@@ -61,12 +65,15 @@ Make sure `whisperx` is on PATH in the terminal that launches Lecture Asides. Fo
 Replace `LECTURE_ID` with the ID printed by capture or import.
 
 ```sh
-lecture-asides transcribe LECTURE_ID
+lecture-asides queue add LECTURE_ID
+lecture-asides queue list
 ```
 
 During processing the app shows elapsed time, recording length, and the current stage. The speech-recognition percentage counts processed speech segments. Model preparation, word alignment, and speaker identification use an activity bar because the engine supplies no reliable completion percentage for those stages. After a minute without a new engine report, the panel also shows the age of the last update. Completion shows the total elapsed time for your run. First-use model downloads, CPU speed, and speaker separation all affect total time.
 
-Choose **Cancel transcription** to stop the current attempt. The app keeps the recording so you can select **Transcribe…** again. Closing the window during transcription lets you stop the attempt and exit. For a faster retry, clear **Distinguish speakers** to skip word alignment and speaker identification.
+In the app, choose **Transcribe… → Queue transcription**. You can close the window, queue another lecture or read the speech transcript while the worker distinguishes speakers. Reopen **Transcription queue** to see progress or cancel a job. The worker runs on this computer while it is awake. On relaunch, the app resumes unfinished jobs from their saved stages. From a terminal, use `lecture-asides queue resume` after an interruption or `lecture-asides queue cancel LECTURE_ID` to stop an attempt.
+
+Speech and alignment are saved separately. If speaker identification fails, **Retry speaker labels** reuses the completed stages and preserves the transcript links in existing notes. For a speech-only job, clear **Distinguish speakers** or pass `--no-diarize` to `queue add`. You can select a completed speech-only job in the queue and choose **Add speaker labels** later. The original `lecture-asides transcribe LECTURE_ID` command still runs synchronously.
 
 In **Transcript**, **Delete transcript…** moves the saved transcript and any edits into this lecture’s local trash. You can keep reading full notes and keynotes and playing the recording. Choose **Restore transcript** on the same tab to bring back the page at its original location and reconnect its citations. The CLI equivalents are `lecture-asides delete-transcript LECTURE_ID` and `lecture-asides restore-transcript LECTURE_ID`. If you previously synced a transcript, an explicit sync including transcripts also syncs its removal. Earlier Git revisions still contain it.
 
@@ -91,6 +98,12 @@ This is the paid API step. It uses `gpt-5.4-mini` by default. Set `LECTURE_ASIDE
 | `.lecture-asides/` | Local processing state and cached results for retries. |
 
 A note citation opens the cited transcript paragraph in Obsidian. The optional **Audio Timestamp Player** community plugin also lets you click a transcript timestamp to seek the recording. Speaker roles and summaries are inferences. Replay ambiguous statements before relying on an assessment detail. You can edit the Markdown. If a later export would replace your edits, the app keeps them and prints the location of a separate generated draft. [Audio Timestamp Player](https://community.obsidian.md/plugins/audio-timestamp-player)
+
+## Review changes across a course
+
+Give lectures a course name when recording or importing, or choose **Add course…** on an existing unassigned lecture. After generating keynotes for two lectures, open **Course changes**. Select an announcement and a statement from another lecture to compare the original quotes and timestamps. The app suggests related statements locally. You can choose a different pair even if the professor used different wording.
+
+To keep a change, choose the statement that applies, identify your section, edit the task, and confirm. **Open in Obsidian** opens the course’s `What changed.md` under `Notes/Courses/`. The course page includes the quotes for review and the tasks you confirm. It travels with ordinary notes sync. Opening it or comparing announcements makes no additional API request.
 
 ## Optional private GitHub sync
 

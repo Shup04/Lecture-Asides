@@ -4,17 +4,20 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 
-from . import capture, markdown
+from . import capture, jobs, markdown, markers
 from .library import Library, get_json, lock, put_json
+from .preferences import preferred_vault
 
 
 def parser():
     cli = argparse.ArgumentParser(prog="lecture-asides", description="Record, transcribe, and review a lecture locally.")
-    cli.add_argument("--vault", type=Path, default=Path(os.environ.get("LECTURE_ASIDES_VAULT") or "~/Documents/Lecture Asides"),
+    cli.add_argument("--vault", type=Path, default=preferred_vault(),
                      help="Obsidian vault root (also LECTURE_ASIDES_VAULT)")
     commands = cli.add_subparsers(dest="action", required=True)
+    jobs.add_commands(commands)
     commands.add_parser("init", help="prepare the lecture directories in a vault")
     commands.add_parser("list", help="list lectures captured on this machine")
     ingest = commands.add_parser("import", help="import local audio or video; omit the file to use the file picker")
@@ -29,6 +32,7 @@ def parser():
     start.add_argument("--device", default="default", help="PulseAudio/PipeWire-Pulse source name")
     controls.add_parser("status")
     controls.add_parser("stop").add_argument("id", nargs="?", help="optional lecture ID to stop or recover")
+    markers.add_commands(commands)
     transcribe = commands.add_parser("transcribe", help="create the timestamped transcript with local WhisperX")
     transcribe.add_argument("id")
     transcribe.add_argument("--no-diarize", action="store_true", help="transcribe without distinguishing voices")
@@ -82,12 +86,16 @@ def run(args):
     elif args.action == "list":
         for lecture in library.lectures():
             print(f"{lecture.id}\t{capture.recording_status(lecture.media)}\t{lecture.metadata['title']}")
+    elif args.action == "queue":
+        jobs.command(library, args)
     elif args.action == "import":
         source = args.file.expanduser() if args.file else pick_media()
         if source is not None:
             if not source.is_file():
                 raise ValueError(f"Media file does not exist: {source}")
             ingest(library, args, source)
+    elif args.action in ("mark", "markers", "recording-indicator", "mic-check"):
+        markers.run(library, args)
     elif args.action == "record":
         if args.operation == "start":
             library.initialize()
@@ -120,6 +128,8 @@ def run(args):
     elif args.action in ("delete-transcript", "restore-transcript"):
         lecture = library.open(args.id)
         with lock(lecture.state):
+            if jobs.is_active(lecture):
+                raise ValueError("Cancel the queued transcription and wait for it to stop before changing the transcript.")
             if args.action == "delete-transcript":
                 lecture.delete_transcript()
                 print("Transcript moved to trash.")
@@ -149,6 +159,8 @@ def report_transcription(stage, percent=None):
 def process(lecture, args):
     from . import providers
     with lock(lecture.state):
+        if args.action == "transcribe" and jobs.is_active(lecture):
+            raise ValueError("This transcription is in the background queue. Use 'queue list' to check progress.")
         if lecture.has_deleted_transcript:
             raise ValueError("This transcript is in the trash. Use 'restore-transcript ID' to recover it, "
                              "or import the saved recording as a new lecture for a fresh transcript.")
@@ -175,6 +187,12 @@ def process(lecture, args):
         if args.action == "notes":
             for folder, page in markdown.note_pages(lecture, segments, analysis).items():
                 print(lecture.export(folder, page))
+    if args.action == "notes" and (course := lecture.metadata.get("course", "").strip()):
+        from .courses import refresh_course
+        try:
+            refresh_course(lecture.library, course)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"Notes saved. Open Course changes to refresh the course page. {exc}", file=sys.stderr)
 
 
 def main(argv=None):
@@ -190,7 +208,7 @@ def main(argv=None):
     except BlockingIOError:
         print("Another Lecture Asides operation is using this lecture or vault. Retry when it finishes.", file=sys.stderr)
         return 1
-    except (ValueError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
         print(f"Lecture Asides: {exc}", file=sys.stderr)
         return 1
     return 0
