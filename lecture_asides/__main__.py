@@ -163,6 +163,8 @@ def run(args):
             else:
                 lecture.restore_transcript()
                 print("Transcript restored.")
+            from .folders import refresh_index
+            refresh_index(lecture)
     elif args.action == "sync":
         from . import sync
         if args.operation == "init":

@@ -45,6 +45,10 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(folders.catalog(self.library)[1][key], "Semester 1")
         folders.file_lecture(lecture, "")
         self.assertTrue((root / path.name).is_file())
+        self.assertEqual(self.cli("delete-transcript", key)[0], 0)
+        self.assertNotIn(f"[[Transcripts/{key}", (root / path.name).read_text())
+        self.assertEqual(self.cli("restore-transcript", key)[0], 0)
+        self.assertIn(f"[[Transcripts/{key}", (root / path.name).read_text())
         for invalid in ("..", "../bad", "outside/name"):
             with self.assertRaises(ValueError):
                 folders.create_folder(self.library, invalid)
