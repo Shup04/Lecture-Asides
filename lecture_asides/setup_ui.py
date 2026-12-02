@@ -6,14 +6,11 @@ import shlex
 import shutil
 import sys
 import tkinter as tk
+from tkinter import ttk
 import webbrowser
 
+from .theme import ACCENT, BG, BORDER, MUTED, SELECT, SIDE, SURFACE, TEXT, reading_font, ui_font
 
-BACKGROUND = "#171513"
-SURFACE = "#221f1c"
-TEXT = "#f4ece4"
-MUTED = "#c8bdb3"
-ACCENT = "#f2b482"
 MODEL_ACCESS = "https://huggingface.co/pyannote/speaker-diarization-community-1"
 
 
@@ -36,7 +33,7 @@ def show_setup(app):
             child.focus_set()
             return child
 
-    window = tk.Toplevel(owner, name="lecture_setup", background=BACKGROUND)
+    window = tk.Toplevel(owner, name="lecture_setup", background=BG)
     window.title("Lecture Asides · Setup")
     window.transient(owner)
     window.geometry(f"{min(690, window.winfo_screenwidth()-30)}x{min(610, window.winfo_screenheight()-90)}")
@@ -45,35 +42,40 @@ def show_setup(app):
     window.columnconfigure(0, weight=1)
     window.rowconfigure(1, weight=1)
 
-    tk.Label(window, text="Tools & setup", fg=TEXT, bg=BACKGROUND, anchor="w",
-             font=("TkDefaultFont", 19, "bold")).grid(row=0, column=0, sticky="ew", padx=20, pady=(14, 8))
-    panel = tk.Frame(window, bg=SURFACE)
+    tk.Label(window, text="Setup", fg=TEXT, bg=BG, anchor="w",
+             font=reading_font(22)).grid(row=0, column=0, sticky="ew", padx=22, pady=(14, 8))
+    panel = tk.Frame(window, bg=SIDE)
     panel.grid(row=1, column=0, sticky="nsew", padx=20)
-    body = tk.Text(panel, wrap="word", padx=16, pady=8, relief="flat", bg=SURFACE, fg=TEXT,
-                   font=("TkDefaultFont", 10), cursor="arrow", highlightthickness=0)
-    scrollbar = tk.Scrollbar(panel, command=body.yview)
+    body = tk.Text(panel, wrap="word", padx=14, pady=6, relief="flat", bg=SIDE, fg=TEXT,
+                   font=ui_font(11), cursor="arrow", highlightthickness=0,
+                   selectbackground=SELECT, selectforeground=TEXT)
+    scrollbar = ttk.Scrollbar(panel, command=body.yview)
     scrollbar.pack(side="right", fill="y")
     body.configure(yscrollcommand=scrollbar.set)
     body.pack(fill="both", expand=True)
-    body.tag_configure("heading", foreground=ACCENT, font=("TkDefaultFont", 12, "bold"),
-                       spacing1=9, spacing3=2)
-    body.tag_configure("state", foreground=TEXT, font=("TkDefaultFont", 10, "bold"), spacing3=3)
-    body.tag_configure("description", foreground=MUTED, spacing3=5)
+    body.tag_configure("heading", foreground=TEXT, font=ui_font(13, True), spacing1=10)
+    body.tag_configure("state", foreground=ACCENT, font=ui_font(10), spacing3=3)
+    body.tag_configure("description", foreground=TEXT, spacing2=1, spacing3=5)
+    body.tag_configure("field", foreground=MUTED, font=ui_font(10), spacing3=2)
 
-    footer = tk.Frame(window, bg=BACKGROUND)
-    footer.grid(row=2, column=0, sticky="ew", padx=20, pady=12)
-    feedback = tk.StringVar()
-    tk.Label(footer, textvariable=feedback, bg=BACKGROUND, fg=ACCENT, anchor="w").pack(side="left", fill="x", expand=True)
+    footer = tk.Frame(window, bg=BG)
+    footer.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
+    footer.columnconfigure(0, weight=1)
+    feedback = tk.StringVar(window)
+    tk.Label(footer, textvariable=feedback, bg=BG, fg=ACCENT, font=ui_font(10),
+             anchor="w", wraplength=180, justify="left").grid(row=0, column=0, sticky="w")
 
     def button(container, label, action):
-        return tk.Button(container, text=label, command=action, bg="#38312c", fg=TEXT, cursor="hand2",
-                         activebackground=ACCENT, activeforeground=BACKGROUND, relief="flat",
-                         highlightthickness=1, highlightbackground=SURFACE, padx=8, pady=4)
+        return tk.Button(container, text=label, command=action, bg=SURFACE, fg=TEXT,
+                         font=ui_font(10), cursor="hand2", activebackground=SELECT,
+                         activeforeground=TEXT, relief="flat", borderwidth=0,
+                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+                         padx=9, pady=4)
 
     def copy(command):
         window.clipboard_clear()
         window.clipboard_append(command)
-        feedback.set("Command copied. Paste it in a terminal.")
+        feedback.set("Command copied to clipboard.")
 
     def actions(*items):
         for label, action in items:
@@ -86,7 +88,16 @@ def show_setup(app):
         body.insert("end", state + "\n", "state")
         body.insert("end", description + "\n", "description")
 
+    def fit_key_field(_event=None):
+        space = body.winfo_width() - 2 * int(body.cget("padx"))
+        beside = entry.winfo_reqwidth() + submit.winfo_reqwidth() + 6 <= space
+        submit.grid(row=0 if beside else 1, column=1 if beside else 0,
+                    padx=(6 if beside else 0, 0), pady=(0 if beside else 4, 0), sticky="w")
+
+    entry = submit = None
+
     def refresh(_event=None):
+        nonlocal entry, submit
         have_audio = all(shutil.which(name) for name in ("ffmpeg", "ffprobe"))
         have_asr = bool(shutil.which("whisperx"))
         have_client = importlib.util.find_spec("openai") is not None
@@ -95,14 +106,17 @@ def show_setup(app):
         feedback.set("")
         body.configure(state="normal")
         body.delete("1.0", "end")
-        client = "Client available" if have_client else "Client missing"
-        key = "API key configured" if app.notes_api_key else "API key missing"
+        client = "OpenAI client installed" if have_client else "OpenAI client missing"
+        key = "Key available" if app.notes_api_key else "No key set"
         section("OpenAI notes", f"{client} · {key}",
-                "The session key is used when you choose to send transcript text or selected document pages for notes.")
-        key_row = tk.Frame(body, bg=SURFACE)
-        entry = tk.Entry(key_row, name="api_key", width=24, show="•", exportselection=False,
-                         bg=BACKGROUND, fg=TEXT, insertbackground=TEXT)
-        entry.pack(side="left", padx=(0, 6), ipady=4)
+                "Generating notes sends the lecture transcript or the page images you select to OpenAI. "
+                "OpenAI bills your API account. A key entered here lasts until you quit.")
+        body.insert("end", "Replace API key\n" if app.notes_api_key else "API key\n", "field")
+        key_row = tk.Frame(body, bg=SIDE)
+        entry = tk.Entry(key_row, name="api_key", width=20, show="•", exportselection=False,
+                         bg=BG, fg=TEXT, insertbackground=TEXT, font=ui_font(11), relief="flat",
+                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
+        entry.grid(row=0, column=0, sticky="w", ipady=4)
 
         def apply_key(_event=None):
             value = entry.get().strip()
@@ -116,31 +130,32 @@ def show_setup(app):
             feedback.set("Key set for this session.")
 
         entry.bind("<Return>", apply_key)
-        button(key_row, "Use for this session", apply_key).pack(side="left")
+        submit = button(key_row, "Use for this session", apply_key)
+        fit_key_field()
         body.window_create("end", window=key_row, pady=2)
         body.insert("end", "\n")
         if not have_client:
-            actions(("Copy client install", lambda: copy(_client_install_command())))
+            actions(("Copy install command", lambda: copy(_client_install_command())))
 
-        section("Recording and import", "FFmpeg tools available" if have_audio else "FFmpeg tools missing",
-                "Live capture uses the default microphone. File import uses the first audio track.")
+        section("Recordings", "FFmpeg installed" if have_audio else "FFmpeg missing",
+                "Record with your default microphone or import an audio or video file.")
         if not have_audio:
             actions(("Copy FFmpeg install", lambda: copy("sudo pacman -S --needed ffmpeg")))
 
         pdf = all(shutil.which(name) for name in ("pdfinfo", "pdftoppm"))
         slides = bool(shutil.which("libreoffice"))
         section("Slides and textbooks",
-                f"PDF rendering {'available' if pdf else 'missing'} · PowerPoint rendering {'available' if slides else 'missing'}",
-                "PDF previews use Poppler. PowerPoint previews also need LibreOffice Impress.")
+                f"Poppler {'installed' if pdf else 'missing'} · LibreOffice {'installed' if slides else 'missing'}",
+                "Open PDF pages with Poppler. PowerPoint decks also need LibreOffice Impress.")
 
-        section("Local transcription", "WhisperX available" if have_asr else "WhisperX missing",
-                "WhisperX runs on this computer. The first transcription downloads model files.")
+        section("Transcription", "WhisperX installed" if have_asr else "WhisperX missing",
+                "WhisperX transcribes audio on your computer. It downloads its models on first use.")
         if not have_asr:
             actions(("Copy WhisperX install", lambda: copy(install_uv + "uv tool install --python 3.12 whisperx")))
 
-        section("Speaker labels", "Model access and sign-in required on first use",
-                "Accept the Community-1 model terms on Hugging Face, then sign in on this computer. "
-                "Plain transcription also works with speaker labels off.")
+        section("Speaker labels", "Optional for transcription",
+                "To distinguish voices, accept the Community-1 model terms on Hugging Face "
+                "and sign in on this computer.")
         login = "hf auth login" if shutil.which("hf") else install_uv + "uvx --from huggingface-hub hf auth login"
         actions(("Open model access", lambda: webbrowser.open(MODEL_ACCESS)),
                 ("Copy sign-in command", lambda: copy(login)))
@@ -148,8 +163,9 @@ def show_setup(app):
         body.configure(state="disabled")
         body.yview_moveto(0)
 
-    button(footer, "Check again", refresh).pack(side="right", padx=(6, 0))
-    button(footer, "Close", window.destroy).pack(side="right")
+    button(footer, "Check again", refresh).grid(row=0, column=1, padx=(4, 6))
+    button(footer, "Close", window.destroy).grid(row=0, column=2)
     window.bind("<<RefreshTools>>", refresh)
     refresh()
+    body.bind("<Configure>", fit_key_field)
     return window
