@@ -78,6 +78,16 @@ class DesktopChooserTests(unittest.TestCase):
         self.which.assert_called_once_with("zenity")
         self.run_picker.assert_called_once()
 
+    def test_document_selection_uses_pdf_and_powerpoint_filters(self):
+        docs = self.home / "Documents"
+        docs.mkdir()
+        source = docs / "Signals.PPTX"
+        self.run_picker.return_value = CompletedProcess([], 0, stdout=os.fsencode(source) + b"\n")
+        self.assertEqual(choose_path(documents=True), source)
+        command = self.run_picker.call_args.args[0]
+        self.assertIn(f"--filename={docs}/", command)
+        self.assertIn("--file-filter=PDF and PowerPoint | *.pdf *.PDF *.pptx *.PPTX", command)
+
     def test_kdialog_alternative_and_x11_parent(self):
         self.which.side_effect = lambda name: "/bin/kdialog" if name == "kdialog" else None
         self.run_picker.return_value = CompletedProcess([], 0, stdout=os.fsencode(self.home) + b"\n")
