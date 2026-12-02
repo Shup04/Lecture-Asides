@@ -122,7 +122,7 @@ def show_changes(app):
                     if app.player.duration:
                         app.play_at(seconds(quote.time))
                 else:
-                    app.open_obsidian_page(library.vault / "Keynotes" / f"{item.lecture}.md")
+                    app.open_obsidian_page(library.vault / item.source_folder / f"{item.lecture}.md")
                 return
 
     details.tag_bind("timestamp", "<Button-1>", visit_quote)
@@ -154,7 +154,7 @@ def show_changes(app):
         details.yview_moveto(0)
         confirm_button.configure(state="normal" if old >= 0 and current >= 0 else "disabled")
         if current < 0:
-            status.set("Generate keynotes for this course to see its cited announcements.")
+            status.set("Generate lecture notes for this course to review its cited remarks.")
         elif old < 0:
             status.set("A comparison needs announcements from two different lectures in this course.")
         else:

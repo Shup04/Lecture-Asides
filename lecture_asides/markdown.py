@@ -94,6 +94,17 @@ def transcript_markdown(lecture, segments, analysis=None, *, names=None, correct
     return "\n".join(lines)
 
 
+def remark_statement(item):
+    """Carry the source's scope into course comparisons as well as the lecture page."""
+    if "scope_basis" not in item:
+        return item["text"]
+    scope = {"explicit": "Stated scope", "inferred": "Likely scope from context",
+             "unknown": "Scope unspecified in the transcript"}[item["scope_basis"]]
+    if item["scope_basis"] != "unknown":
+        scope += " — " + item["scope"]
+    return f"{item['text']} ({scope})"
+
+
 def note_pages(lecture, segments, analysis, *, names=None, corrections=None):
     changed_pages = set()
 
@@ -104,36 +115,52 @@ def note_pages(lecture, segments, analysis, *, names=None, corrections=None):
         return plain(wording if spoken or not names else corrected_prose(text, names, corrections))
 
     indexed = {segment["id"]: segment for segment in segments}
+    modern = "remarks" in analysis
+    remarks_link = f" · [[Remarks/{lecture.id}|Remarks]]" if modern else ""
     notes = header(lecture, "Notes")
-    notes += [f"[[Transcripts/{lecture.id}|Full transcript]] · [[Keynotes/{lecture.id}|Keynotes]]", ""]
+    notes += [f"[[Transcripts/{lecture.id}|Full transcript]] · [[Keynotes/{lecture.id}|Keynotes]]{remarks_link}", ""]
     for section in analysis["notes"]:
         notes.extend([f"## {render(section['heading'], 'Notes')}", ""])
         for point in section["points"]:
             links = citations(lecture, indexed, point["evidence"])
             notes.append(f"- {render(point['text'], 'Notes')} {links}")
         notes.append("")
-    keynotes = header(lecture, "Keynotes")
-    keynotes += [f"[[Notes/{lecture.id}|Full notes]] · [[Transcripts/{lecture.id}|Full transcript]]", ""]
-    for item in analysis["keynotes"]:
+    nav = f"[[Notes/{lecture.id}|Full notes]] · [[Transcripts/{lecture.id}|Full transcript]]"
+    folder = "Remarks" if modern else "Keynotes"
+    announcements = header(lecture, folder) + [nav, ""]
+    for item in analysis.get("remarks", analysis["keynotes"]):
         evidence = list(dict.fromkeys(item["evidence"]))
         links = citations(lecture, indexed, evidence)
-        summary = render(item["text"], "Keynotes")
-        wording_changed = summary != plain(item["text"])
-        keynotes.append(f"- **{plain(item['kind'])}** — {summary} {links}")
+        statement = remark_statement(item)
+        summary = render(statement, folder)
+        wording_changed = summary != plain(statement)
+        announcements.append(f"- **{plain(item['kind'])}** — {summary} {links}")
         for sid in evidence:
             source = indexed[sid]
-            quote = render(source["text"], "Keynotes", spoken=True)
+            quote = render(source["text"], folder, spoken=True)
             wording_changed |= quote != plain(source["text"])
             speaker = plain(quote_speaker(source, names))
-            keynotes.extend(["", f"  > {quote} — {speaker}, {timestamp(source['start'])}"])
+            announcements.extend(["", f"  > {quote} — {speaker}, {timestamp(source['start'])}"])
         if wording_changed:
             original = [(sid, indexed[sid]["text"]) for sid in evidence]
-            key = source_key(lecture.id, item["kind"], item["text"], original)
-            keynotes.append(f"<!-- lecture-asides:source:{key} -->")
-        keynotes.append("")
-    if not analysis["keynotes"]:
-        keynotes.append("No supported exam, grading, deadline, or other study-changing remarks were identified.")
-    pages = {"Notes": notes, "Keynotes": keynotes}
+            key = source_key(lecture.id, item["kind"], statement, original)
+            announcements.append(f"<!-- lecture-asides:source:{key} -->")
+        if modern:
+            clocks = [timestamp(indexed[sid]["start"]) for sid in evidence]
+            announcements.extend(["", "  Replay " + " · ".join(f"[{clock}](#audio-time={clock})" for clock in clocks)])
+            if item["implication"].strip():
+                announcements.extend(["", f"  **Study implication** — {render(item['implication'], folder)}"])
+        announcements.append("")
+    if not analysis.get("remarks", analysis["keynotes"]):
+        announcements.append("No supported exam, grading, deadline, or other study-changing remarks were identified.")
+    pages = {"Notes": notes, folder: announcements}
+    if modern:
+        keynotes = header(lecture, "Keynotes") + [nav + remarks_link, ""]
+        for item in analysis["keynotes"]:
+            keynotes.append(f"- {render(item['text'], 'Keynotes')} {citations(lecture, indexed, item['evidence'])}")
+        if not analysis["keynotes"]:
+            keynotes.append("No substantive overview points were identified in the transcript.")
+        pages["Keynotes"] = keynotes
     for page in changed_pages:
         pages[page].extend(["", SPELLING_NOTE])
     return {folder: "\n".join(lines).rstrip() + "\n" for folder, lines in pages.items()}

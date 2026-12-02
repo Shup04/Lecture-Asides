@@ -43,7 +43,8 @@ def assign_course(lecture, name):
         if metadata.get("course", "").strip():
             raise ValueError("This lecture already has a course. Reopen it to see the current name.")
         day = metadata["created"][:10]
-        for folder, label in (("Keynotes", "Keynotes"), ("Notes", "Notes"), ("Transcripts", "Transcript")):
+        for folder, label in (("Keynotes", "Keynotes"), ("Remarks", "Remarks"),
+                              ("Notes", "Notes"), ("Transcripts", "Transcript")):
             path = subdir(lecture.library.vault, folder) / f"{lecture.id}.md"
             if path.is_symlink():
                 raise ValueError(f"Unexpected link in exported notes: {path}")
@@ -90,6 +91,7 @@ class Announcement:
     summary: str
     quotes: tuple[Quote, ...]
     original_key: str = field(default="", compare=False)
+    source_folder: str = "Keynotes"
 
     @property
     def key(self):
@@ -117,12 +119,15 @@ def _unplain(text):
 
 
 def _exports(library):
-    folder = library.vault / "Keynotes"
-    if folder.is_symlink():
-        raise ValueError("The Keynotes folder must be inside the lecture vault.")
-    for page in sorted(folder.glob("*.md")):
-        if _LECTURE_ID.fullmatch(page.stem) and not page.is_symlink() and page.is_file():
-            yield page
+    found = set()
+    for name in ("Remarks", "Keynotes"):
+        folder = library.vault / name
+        if folder.is_symlink():
+            raise ValueError(f"The {name} folder must be inside the lecture vault.")
+        for page in sorted(folder.glob("*.md")):
+            if page.stem not in found and _LECTURE_ID.fullmatch(page.stem) and not page.is_symlink() and page.is_file():
+                found.add(page.stem)
+                yield page
 
 
 def _header(page):
@@ -130,13 +135,14 @@ def _header(page):
     with page.open("rb") as stream:
         title, _, date_line = _export_heading(stream)
         day, _, course = date_line.partition(" · ")
-    if not (title.startswith("# ") and title.endswith(" — Keynotes") and course):
+    suffix = " — " + page.parent.name
+    if not (title.startswith("# ") and title.endswith(suffix) and course):
         return None
     try:
         date.fromisoformat(day)
     except ValueError:
         return None
-    return _unplain(title[2:-len(" — Keynotes")]), day, _unplain(course)
+    return _unplain(title[2:-len(suffix)]), day, _unplain(course)
 
 
 def course_names(library):
@@ -172,16 +178,17 @@ def _reviewed_entries(lecture, segments, analysis, review):
     names, corrections = review["names"], review["corrections"]
     meta = lecture.metadata
     entries = []
-    for item in analysis["keynotes"]:
+    for item in analysis.get("remarks", analysis["keynotes"]):
         evidence = list(dict.fromkeys(item["evidence"]))
         if not evidence or any(s not in indexed or not re.fullmatch(r"s[0-9]+", s) for s in evidence):
             continue
-        key = markdown.source_key(lecture.id, item["kind"], item["text"], [(s, indexed[s]["text"]) for s in evidence])
+        statement = markdown.remark_statement(item)
+        key = markdown.source_key(lecture.id, item["kind"], statement, [(s, indexed[s]["text"]) for s in evidence])
         quotes = tuple(Quote(s, timestamp(indexed[s]["start"]), markdown.quote_speaker(indexed[s], names),
                              markdown.correct_names(indexed[s]["text"], corrections)) for s in evidence)
-        summary = markdown.corrected_prose(item["text"], names, corrections)
+        summary = markdown.corrected_prose(statement, names, corrections)
         entries.append(Announcement(lecture.id, meta["title"], meta["created"][:10], meta["course"],
-                                    item["kind"], summary, quotes, key))
+                                    item["kind"], summary, quotes, key, "Remarks" if "remarks" in analysis else "Keynotes"))
     return entries
 
 
@@ -217,7 +224,7 @@ def _export_entries(page, header):
         if summary and len(quotes) == len(links):
             marker = re.fullmatch(r"<!-- lecture-asides:source:([0-9a-f]{20}) -->", lines[i + 1]) if i + 1 < len(lines) else None
             yield Announcement(page.stem, title, day, course, kind, _unplain(summary), tuple(quotes),
-                               marker[1] if marker else "")
+                               marker[1] if marker else "", page.parent.name)
 
 
 def announcements(library, course):
@@ -287,7 +294,7 @@ def _citations(entry):
 
 
 def _source(entry):
-    link = f"[[Keynotes/{entry.lecture}|Keynotes]]"
+    link = f"[[{entry.source_folder}/{entry.lecture}|{entry.source_folder}]]"
     lines = [f"**{plain(entry.title)}** · {entry.day} · {link}", "", plain(entry.summary), ""]
     for q in entry.quotes:
         lines.append(f"> {plain(q.text)} — {plain(q.speaker)} · [[Transcripts/{entry.lecture}#^{q.segment}|{q.time}]]")
@@ -355,7 +362,7 @@ _MANAGED_BLOCK = re.compile(
     r"(.*?)(?=^<!-- lecture-asides:(?:history|comparisons|confirmed):(?:[0-9a-f]{20}|end) -->|\Z)",
     re.MULTILINE | re.DOTALL,
 )
-_SOURCE_HEADING = re.compile(r"^\*\*[^\n]+\*\* · [0-9-]+ · \[\[Keynotes/[a-z0-9-]+\|Keynotes\]\]$", re.MULTILINE)
+_SOURCE_HEADING = re.compile(r"^\*\*[^\n]+\*\* · [0-9-]+ · \[\[(Keynotes|Remarks)/[a-z0-9-]+\|\1\]\]$", re.MULTILINE)
 
 
 def update_reviewed_sources(lecture, segments, analysis, previous, current):

@@ -63,8 +63,22 @@
     ],
     "keynotes": [
       {
+        "text": "The lab report deadline depends on section. The afternoon section submits by Monday at noon.",
+        "evidence": ["s0002", "s0003"]
+      },
+      {
+        "text": "The pendulum lab and quiz focus on explaining how measurement uncertainty affects a result.",
+        "evidence": ["s0001", "s0004"]
+      }
+    ],
+    "remarks": [
+      {
         "kind": "deadline",
         "text": "Submit by Monday at noon if you are in the afternoon section. Friday applies to the morning section.",
+        "scope_basis": "explicit",
+        "scope": "The afternoon and morning lab sections have separate deadlines.",
+        "implication": "Check your lab section before adding the submission date.",
+        "topic": "report",
         "evidence": [
           "s0002",
           "s0003"
@@ -73,6 +87,10 @@
       {
         "kind": "grading",
         "text": "Show the uncertainty calculation for the first trial. The other trials need only a results table.",
+        "scope_basis": "explicit",
+        "scope": "The first trial in the pendulum lab report.",
+        "implication": "Write out the calculation for the first trial and tabulate the remaining results.",
+        "topic": "uncertainty calculation",
         "evidence": [
           "s0001"
         ]
@@ -80,6 +98,10 @@
       {
         "kind": "exam",
         "text": "The quiz supplies the formula. Practise explaining how measurement error affects the result.",
+        "scope_basis": "explicit",
+        "scope": "The upcoming quiz.",
+        "implication": "Practise explaining the effect of measurement error.",
+        "topic": "measurement error",
         "evidence": [
           "s0004"
         ]
