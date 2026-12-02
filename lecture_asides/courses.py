@@ -2,17 +2,69 @@
 
 from dataclasses import dataclass
 from datetime import date
+from io import BytesIO
 import hashlib
 import html
 import json
 import re
 
-from .library import atomic_write, get_json, lock, subdir
+from .library import atomic_write, get_json, lock, put_json, subdir
 from .markdown import plain, timestamp
 
 
 def course_key(name):
     return " ".join(name.split()).casefold()
+
+
+def _export_heading(stream):
+    """Locate the generated heading after any Obsidian properties or blank lines."""
+    line = stream.readline()
+    if line.rstrip(b"\r\n") == b"---":
+        for line in stream:
+            if line.rstrip(b"\r\n") in (b"---", b"..."):
+                break
+        line = stream.readline()
+    while line and not line.strip():
+        line = stream.readline()
+    title = line.rstrip(b"\r\n").decode()
+    stream.readline()
+    offset = stream.tell()
+    return title, offset, stream.readline().rstrip(b"\r\n").decode()
+
+
+def assign_course(lecture, name):
+    """Keep the course discoverable from an exported keynote on a second device."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Enter a course name.")
+    with lock(lecture.state):
+        metadata = get_json(lecture.state / "lecture.json")
+        if metadata.get("course", "").strip():
+            raise ValueError("This lecture already has a course. Reopen it to see the current name.")
+        day = metadata["created"][:10]
+        for folder, label in (("Keynotes", "Keynotes"), ("Notes", "Notes"), ("Transcripts", "Transcript")):
+            path = subdir(lecture.library.vault, folder) / f"{lecture.id}.md"
+            if path.is_symlink():
+                raise ValueError(f"Unexpected link in exported notes: {path}")
+            if not path.exists():
+                continue
+            content = path.read_bytes()
+            title, offset, date_line = _export_heading(BytesIO(content))
+            if not title.endswith(" — " + label) or date_line != day:
+                continue
+            end = offset + len(day)
+            updated = content[:end] + (" · " + plain(name)).encode() + content[end:]
+            receipt = lecture.state / f"{folder}.sha256"
+            unedited = receipt.is_file() and receipt.read_text() == hashlib.sha256(content).hexdigest()
+            if path.read_bytes() != content:
+                raise ValueError(f"The page changed during course assignment. Retry to include its edits: {path}")
+            atomic_write(path, updated)
+            if unedited:
+                atomic_write(receipt, hashlib.sha256(updated).hexdigest().encode())
+        metadata["course"] = name
+        put_json(lecture.state / "lecture.json", metadata)
+    if (lecture.state / "analysis.json").is_file():
+        refresh_course(lecture.library, name)
 
 
 def _digest(*parts):
@@ -72,10 +124,9 @@ def _exports(library):
 
 def _header(page):
     # Read just the generated header when listing courses or filtering unrelated lectures.
-    with page.open(encoding="utf-8") as stream:
-        title = stream.readline().rstrip("\n")
-        stream.readline()
-        day, _, course = stream.readline().rstrip("\n").partition(" · ")
+    with page.open("rb") as stream:
+        title, _, date_line = _export_heading(stream)
+        day, _, course = date_line.partition(" · ")
     if not (title.startswith("# ") and title.endswith(" — Keynotes") and course):
         return None
     try:

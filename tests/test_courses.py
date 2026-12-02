@@ -135,6 +135,32 @@ class CourseReviewTests(unittest.TestCase):
         source.write_text(source.read_text().replace("Speaker 2, 00:26", "Speaker 2, 00:29"))
         self.assertEqual(courses.announcements(other, "R&D [Lab]"), [])
 
+    def test_assign_course_after_notes_preserves_edits_and_syncs_sources(self):
+        lecture = self.lecture("Lab", "", "10", "Write up the experiment.", "Submit the write-up on Friday.")
+        segments = [{"id": "s0001", "speaker": "Speaker 2", "start": 26.8, "end": 30, "text": "My words"}]
+        transcript = markdown.transcript_markdown(lecture, segments)
+        lecture.export("Transcripts", transcript)
+        page = self.library.vault / "Keynotes" / f"{lecture.id}.md"
+        original = (b"---\r\ntags: [semester-one]\r\n---\r\n\r\n" +
+                    page.read_bytes().replace(b"\n", b"\r\n") + b"\r\nMy own checklist\r\n")
+        page.write_bytes(original)
+        courses.assign_course(lecture, "R&D [Lab]")
+        self.assertEqual(page.read_bytes(), original.replace(b"2026-12-10\r\n",
+                         "2026-12-10 · R&amp;D \\[Lab\\]\r\n".encode(), 1))
+        laptop = Library(self.root / "Laptop")
+        laptop.initialize()
+        shutil.copy(page, laptop.vault / "Keynotes")
+        self.assertEqual(courses.course_names(laptop), ["R&D [Lab]"])
+        self.assertEqual(courses.announcements(laptop, "R&D [Lab]"),
+                         courses.announcements(self.library, "R&D [Lab]"))
+        self.assertEqual(len(courses.announcements(laptop, "R&D [Lab]")), 1)
+        before = page.read_bytes()
+        self.assertIn("Kept edits", lecture.export("Keynotes", "Replacement"))
+        self.assertEqual(page.read_bytes(), before)
+        self.assertNotIn("Kept edits", lecture.export("Transcripts", "Regenerated transcript"))
+        with self.assertRaisesRegex(ValueError, "already has a course"):
+            courses.assign_course(lecture, "Different course")
+
     def test_collision_symlink_and_hostile_course_name(self):
         page = courses.course_page(self.library, "../../Back outside")
         self.assertTrue(page.is_relative_to(self.library.vault / "Notes" / "Courses"))
