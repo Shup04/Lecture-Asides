@@ -13,8 +13,8 @@
 .lecture-reader blockquote, .lecture-reader figure, .lecture-reader ul { margin: 0; }
 
 .lecture-reader > p + p, .lecture-reader > blockquote { margin-top: .8rem; }
-.lecture-reader :is(h2, h3, h4, h5, h6):not(.remark-kind) {
-  margin: 1.65em 0 .52em;
+.lecture-reader :is(h2, h3, h4, h5, h6):not(.remark-statement) {
+  margin: 1.7em 0 .6em;
   font-family: var(--serif);
   font-size: 1.32em;
   font-weight: 600;
@@ -29,7 +29,7 @@
   padding-inline-start: 1.05em;
 }
 .note-points li { padding-inline-start: .18em; }
-.note-points li + li { margin-top: .72em; }
+.note-points li + li { margin-top: .78em; }
 .note-points li::marker { color: var(--muted); font-size: .78em; }
 
 .lecture-reader .read-link {
@@ -48,7 +48,7 @@
   border-radius: .15rem;
 }
 .lecture-reader .read-link:hover { text-decoration-color: currentColor; }
-.lecture-reader .read-link:focus-visible, .lecture-reader .roles-toggle:focus-visible {
+.lecture-reader :is(.read-link, .roles-toggle, .sources-trigger):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -68,34 +68,48 @@
 }
 .lecture-reader code { font-family: monospace; }
 
-.lecture-remark { padding-block: .2rem 1.65rem; }
-.lecture-remark + .lecture-remark { border-top: 1px solid var(--line); padding-top: 1.55rem; }
-.lecture-reader .remark-kind {
-  margin-bottom: .35rem;
-  font-family: var(--sans);
-  font-size: .83rem;
-  line-height: 1.3;
-  font-weight: 650;
-  color: var(--accent);
-}
+.lecture-remark { padding-block: 0 1.25rem; }
+.lecture-remark + .lecture-remark { border-top: 1px solid var(--line); padding-top: 1.3rem; }
 .lecture-reader .remark-statement {
-  font-size: 1.32rem;
-  line-height: 1.38;
-  letter-spacing: -.012em;
+  font: 600 1.25rem/1.40 var(--serif);
+  letter-spacing: -.014em;
   text-wrap: pretty;
 }
-.lecture-reader .remark-scope, .lecture-reader .remark-study {
-  margin-top: .65rem;
-  font-family: var(--sans);
-  font-size: .89rem;
-  line-height: 1.55;
+.lecture-reader .remark-detail {
+  margin-top: .45rem;
+  font: 400 .9rem/1.5 var(--sans);
   color: var(--muted);
 }
-.lecture-reader .remark-study { margin-top: 1.06rem; }
-.lecture-reader :is(.remark-scope, .remark-study) > strong { font-weight: 600; margin-right: .32em; }
+.lecture-reader .remark-detail > strong { font-weight: 600; margin-right: .24em; }
+.remark-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .2rem 1.15rem;
+  margin-top: .5rem;
+}
+.lecture-reader .remark-kind {
+  font: 600 .81rem/1.4 var(--sans);
+  color: var(--accent);
+}
+.sources-trigger {
+  display: inline-flex;
+  gap: .24rem;
+  align-items: center;
+  min-height: 30px;
+  padding: .16rem .2rem;
+  font: 500 .84rem/1.4 var(--sans);
+  color: var(--muted);
+  border-radius: .2rem;
+}
+.sources-trigger:hover { background: var(--soft); color: var(--ink); }
+.sources-trigger[aria-expanded="true"] svg { transform: rotate(90deg); }
+.note-citations { margin-top: .16rem; }
+.timestamps-panel { display: flex; flex-wrap: wrap; gap: .55rem; }
+.timestamps-panel[hidden] { display: none; }
+.passages-panel { padding-inline-start: 1rem; }
 .lecture-reader .remark-evidence {
-  margin: 1rem 0 0;
-  padding-left: 1.15rem;
+  margin: .85rem 0 0;
 }
 .remark-evidence blockquote {
   font-size: 1.06rem;
@@ -144,7 +158,7 @@
 .roles-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 
 @container (max-width: 29rem) {
-  .lecture-reader .remark-evidence { padding-left: .65rem; }
-  .lecture-reader .remark-statement { font-size: 1.2rem; }
+  .passages-panel { padding-inline-start: .5rem; }
+  .lecture-reader .remark-statement { font-size: 1.14rem; }
   .transcript-turn { gap: .4rem; }
 }

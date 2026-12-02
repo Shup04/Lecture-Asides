@@ -8,7 +8,7 @@ from .gui import ACTIVE_JOBS, TABS, can_attach_audio
 from .markers import list_markers, microphone_check
 from .material_matches import show_matches
 from .materials import list_materials
-from .reader import HEADER, _page_rows, body
+from .reader import page_rows
 from .setup_ui import show_setup
 from .speaker_ui import show_speakers
 
@@ -54,9 +54,7 @@ class Workspace:
         self._refresh_library()
         page = app.current_page
         if self._page is not page:
-            header = HEADER.match(page) if page else None
-            remarks = bool(header and header[1] == "Remarks")
-            self._page_rows = list(_page_rows(body(page), remarks)) if page else []
+            self._page_rows = list(page_rows(page)) if page else []
             self._page = page
         player = app.player
         progress = None

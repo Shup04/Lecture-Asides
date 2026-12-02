@@ -1,6 +1,7 @@
-import React, { memo, useEffect, useRef } from 'react';
+import React, { memo, useEffect, useId, useRef } from 'react';
 import { Button } from '@base-ui/react/button';
 import { Collapsible } from '@base-ui/react/collapsible';
+import { ChevronRight } from 'lucide-react';
 
 const clock = String.raw`(?:\d{2,}:)?\d{2}:\d{2}`;
 const inlinePattern = new RegExp([
@@ -14,6 +15,7 @@ const turnPattern = new RegExp(
   String.raw`(?:^| · )\[(${clock})\]\(#audio-time=(${clock})\) \*\*((?:\\.|[^*])+?)\*\* — `, 'g',
 );
 const markerPattern = / \^(s\d+)\s*$/;
+const citationTrail = new RegExp(String.raw`(?:\s+\[\[Transcripts\/[a-z0-9-]+#\^s\d+\|${clock}\]\]){3,}\s*$`);
 const sourceComment = /^<!-- lecture-asides:source:[0-9a-f]{20} -->$/;
 const entities = { amp: '&', gt: '>', lt: '<', quot: '"', apos: "'", nbsp: '\u00a0' };
 
@@ -72,28 +74,64 @@ function Turns({ id, turns, onAction }) {
   </div>;
 }
 
-// Recognized remark rows come from the same exporter-aware parser as the classic reader.
+function SourcesTrigger({ children, describedBy }) {
+  return <Collapsible.Trigger className="sources-trigger" aria-describedby={describedBy}>
+    <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />{children}
+  </Collapsible.Trigger>;
+}
+
+function NotePoint({ point, groupCitations, onAction }) {
+  const trail = groupCitations && citationTrail.exec(point);
+  if (!trail) return <Inline text={point} onAction={onAction} />;
+  const links = trail[0].trim().split(/\s+/);
+  return <>
+    <Inline text={point.slice(0, trail.index)} onAction={onAction} />
+    <Collapsible.Root className="note-citations">
+      <SourcesTrigger>{links.length} timestamps</SourcesTrigger>
+      <Collapsible.Panel className="timestamps-panel">
+        {links.map((link, i) => <Inline key={i} text={link} onAction={onAction} />)}
+      </Collapsible.Panel>
+    </Collapsible.Root>
+  </>;
+}
+
+// Both generations of evidence-backed notes use these rows from the exporter-aware reader.
 function Remark({ rows, onAction }) {
-  const content = [];
-  for (let i = 0; i < rows.length; i++) {
+  const heading = useId();
+  const kind = rows[0][0];
+  const statement = rows.find(([, style]) => style === 'remark-statement')[0];
+  const details = [];
+  const passages = [];
+  for (let i = 1; i < rows.length; i++) {
     const [text, style] = rows[i];
-    if (style === 'remark-kind') content.push(<h2 className="remark-kind" key={i}>{text}</h2>);
-    else if (style === 'remark-quote') {
-      const source = rows[i + 1]?.[1] === 'remark-source' ? rows[++i][0] : null;
-      content.push(<figure className="remark-evidence" key={i}>
-        <blockquote><q><Inline text={text} onAction={onAction} /></q></blockquote>
-        {source && <figcaption><Inline text={source} onAction={onAction} /></figcaption>}
-      </figure>);
-    } else {
-      const label = style === 'remark-scope' && text.startsWith('Stated scope — ')
-        ? 'Stated scope' : style === 'remark-study' && text.startsWith('Study implication — ') ? 'Study note' : null;
-      content.push(<p key={i} className={style}>
-        {label && <strong>{label} </strong>}
-        <Inline text={label ? text.slice(text.indexOf(' — ') + 3) : text} onAction={onAction} />
+    if (style === 'remark-quote') {
+      passages.push({ quote: text, source: rows[i + 1][0] });
+      i++;
+    } else if (style === 'remark-scope' || style === 'remark-study') {
+      const split = text.indexOf(' — ');
+      const label = style === 'remark-study' ? 'Study note' : text.slice(0, split);
+      details.push(<p key={style} className="remark-detail">
+        {split !== -1 && <strong>{label} </strong>}
+        <Inline text={split === -1 ? text : text.slice(split + 3)} onAction={onAction} />
       </p>);
     }
   }
-  return <section className="lecture-remark">{content}</section>;
+  return <section className="lecture-remark" aria-labelledby={heading}>
+    <h2 id={heading} className="remark-statement"><Inline text={statement} onAction={onAction} /></h2>
+    {details}
+    <Collapsible.Root className="remark-disclosure">
+      <div className="remark-tools">
+        <span className="remark-kind">{kind}</span>
+        <SourcesTrigger describedBy={heading}>{passages.length} source {passages.length === 1 ? 'passage' : 'passages'}</SourcesTrigger>
+      </div>
+      <Collapsible.Panel className="passages-panel">
+        {passages.map(({ quote, source }, i) => <figure key={i} className="remark-evidence">
+          <blockquote><q><Inline text={quote} onAction={onAction} /></q></blockquote>
+          <figcaption><Inline text={source} onAction={onAction} /></figcaption>
+        </figure>)}
+      </Collapsible.Panel>
+    </Collapsible.Root>
+  </section>;
 }
 
 function Markdown({ rows, tab, onAction }) {
@@ -145,7 +183,7 @@ function Markdown({ rows, tab, onAction }) {
         items.push(rows[i++][0].slice(2));
       }
       blocks.push(<ul className="note-points" key={index}>{items.map((point, j) =>
-        <li key={j}><Inline text={point} onAction={onAction} /></li>)}</ul>);
+        <li key={j}><NotePoint point={point} groupCitations={tab === 'Notes' || tab === 'Keynotes'} onAction={onAction} /></li>)}</ul>);
       continue;
     }
     const heading = text.match(/^(#{1,6}) (.+)$/);

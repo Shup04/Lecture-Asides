@@ -1,6 +1,7 @@
 """A read-only viewer for the Markdown pages exported by Lecture Asides."""
 
 import html
+from itertools import groupby
 import re
 import tkinter as tk
 from tkinter import font as tkfont, ttk
@@ -44,16 +45,18 @@ def seconds(clock):
     return value
 
 
-def _remark_rows(block):
-    """Only regroup a complete exported remark whose quotes and links agree."""
-    lines = [line for line in block.splitlines() if line.strip() and not SOURCE_COMMENT.fullmatch(line)]
-    if not lines:
-        return None
+def _remark_rows(block, *, legacy):
+    """Regroup an exported item only when every cited segment has its matching quote."""
+    lines = [line for line in block if line.strip() and not SOURCE_COMMENT.fullmatch(line)]
     item = re.fullmatch(r"- \*\*([a-z]+)\*\* — (.+?) (\[\[Transcripts/.+)", lines[0])
     if not item or item[1] not in KINDS:
         return None
-    citations = [REMARK_CITATION.fullmatch(link) for link in item[3].split()]
-    if not all(citations):
+    links = item[3].split()
+    if legacy:
+        # Early exports listed repeated links in the heading but quoted each segment once.
+        links = list(dict.fromkeys(links))
+    citations = [REMARK_CITATION.fullmatch(link) for link in links]
+    if not all(citations) or len(lines) < 1 + len(citations):
         return None
     quotes = []
     replay = []
@@ -66,33 +69,58 @@ def _remark_rows(block):
         replay.append(link)
         quotes.extend([(quote[1], "remark-quote"),
                        (f"{quote[2]}  ·  Replay {link}  ·  [[{target}|Transcript]]", "remark-source")])
+
     tail = lines[len(citations) + 1:]
-    if not tail or tail[0] != "  Replay " + " · ".join(replay):
-        return None
+    if not legacy:
+        if not tail or tail[0] != "  Replay " + " · ".join(replay):
+            return None
+        tail = tail[1:]
     implication = "  **Study implication** — "
-    if len(tail) > 2 or (len(tail) == 2 and not tail[1].startswith(implication)):
+    if tail and (legacy or len(tail) != 1 or not tail[0].startswith(implication)):
         return None
 
-    scope = REMARK_SCOPE.fullmatch(item[2])
+    scope = REMARK_SCOPE.fullmatch(item[2]) if not legacy else None
     rows = [(item[1].capitalize(), "remark-kind"), (scope[1] if scope else item[2], "remark-statement")]
     if scope:
         rows.append((scope[2], "remark-scope"))
     rows.extend(quotes)
-    if len(tail) == 2:
-        rows.append(("Study implication — " + tail[1][len(implication):], "remark-study"))
+    if tail:
+        rows.append(("Study implication — " + tail[0][len(implication):], "remark-study"))
     return rows
 
 
-def _page_rows(page, remarks):
-    if remarks and not re.search(r"(?m)^\s*```", page):
-        for block in re.split(r"(?m)(?=^- \*\*)", page):
-            rows = _remark_rows(block)
-            if rows:
-                yield from rows
-            else:
-                yield from ((line, None) for line in block.splitlines())
-    else:
-        yield from ((line, None) for line in page.splitlines())
+def page_rows(markdown_text):
+    """Recognize generated evidence lists and pass other Markdown through verbatim."""
+    header = HEADER.match(markdown_text)
+    section = header[1] if header else None
+    lines = body(markdown_text).splitlines()
+    if section not in ("Keynotes", "Remarks"):
+        yield from ((line, None) for line in lines)
+        return
+
+    index = 0
+    in_code = False
+    while index < len(lines):
+        line = lines[index]
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        if in_code or not line.startswith("- **"):
+            yield line, None
+            index += 1
+            continue
+
+        end = index + 1
+        while end < len(lines):
+            part = lines[end]
+            if part.lstrip().startswith("```"):
+                break
+            if part.strip() and not part.startswith("  ") and not SOURCE_COMMENT.fullmatch(part):
+                break
+            end += 1
+        block = lines[index:end]
+        rows = _remark_rows(block, legacy=section == "Keynotes")
+        yield from rows if rows is not None else ((part, None) for part in block)
+        index = end
 
 
 class Reader(tk.Frame):
@@ -129,6 +157,7 @@ class Reader(tk.Frame):
             "remark-quote": dict(font=reading_font(12), lmargin1=16, lmargin2=16, spacing1=5, spacing2=2),
             "remark-source": dict(font=ui_font(10), foreground=palette.muted, lmargin1=16, lmargin2=16, spacing3=5),
             "remark-study": dict(font=ui_font(11), spacing1=6),
+            "sources-toggle": dict(font=ui_font(10), foreground=palette.accent, underline=True, spacing3=4),
             "seek": dict(font=mono_font(10), foreground=palette.accent, underline=True),
             "citation": dict(font=mono_font(10), foreground=palette.accent, underline=True),
             "target": dict(background=palette.soft),
@@ -168,6 +197,11 @@ class Reader(tk.Frame):
         else:
             index = self.keyboard_link + step
         self._clear_keyboard()
+        while 0 <= index < len(self.links):
+            start, end, _, _ = self.links[index]
+            if self.text.count(start, end, "displaychars"):
+                break
+            index += step
         if 0 <= index < len(self.links):
             self.keyboard_link = index
             start, end, _, _ = self.links[index]
@@ -218,6 +252,32 @@ class Reader(tk.Frame):
             position = match.end()
         self.text.insert("end", html.unescape(line[position:]), ())
 
+    def _insert_sources(self, rows):
+        index = len(self.links)
+        count = sum(style == "remark-quote" for _, style in rows)
+        self._link(f"Show {count} source passage{'s' if count != 1 else ''}",
+                   "sources-toggle", self._toggle_sources, index)
+        self.text.insert("end", "\n", ())
+        start = self.text.index("end-1c")
+        for line, style in rows:
+            begin = self.text.index("end-1c")
+            self._inline(line)
+            self.text.tag_add(style, begin, "end-1c")
+            self.text.insert("end", "\n", ())
+        tag = f"evidence-{index}"
+        self.text.tag_add(tag, start, "end-1c")
+        self.text.tag_configure(tag, elide=True)
+
+    def _toggle_sources(self, index):
+        tag = f"evidence-{index}"
+        opening = self.text.tk.getboolean(self.text.tag_cget(tag, "elide"))
+        self.text.tag_configure(tag, elide=not opening)
+        start = self.links[index][0]
+        # Show/Hide occupy the same four characters, keeping every stored link index stable.
+        self.text.configure(state="normal")
+        self.text.replace(start, f"{start}+4c", "Hide" if opening else "Show", self.text.tag_names(start))
+        self.text.configure(state="disabled")
+
     def show(self, markdown_text):
         header = HEADER.match(markdown_text)
         transcript = header is not None and header[1] == "Transcript"
@@ -239,47 +299,51 @@ class Reader(tk.Frame):
         self._clear_keyboard()
         paragraph_gap = False
         in_code = False
-        for line, style in _page_rows(body(markdown_text), header is not None and header[1] == "Remarks"):
-            if style:
+        for sources, group in groupby(page_rows(markdown_text), key=lambda row: row[1] in ("remark-quote", "remark-source")):
+            if sources:
+                self._insert_sources(list(group))
+                continue
+            for line, style in group:
+                if style:
+                    start = self.text.index("end-1c")
+                    self._inline(line)
+                    self.text.tag_add(style, start, "end-1c")
+                    self.text.insert("end", "\n", ())
+                    continue
+                if line.strip().startswith("```"):
+                    in_code = not in_code
+                    continue
+                if in_code:
+                    self.text.insert("end", line + "\n", ("code",))
+                    continue
+                if SOURCE_COMMENT.fullmatch(line):
+                    continue
+                if not line.strip():
+                    paragraph_gap = True
+                    continue
                 start = self.text.index("end-1c")
+                tags = ["gap"] if paragraph_gap and start != "1.0" else []
+                paragraph_gap = False
+                marker = BLOCK.search(line)
+                if marker:
+                    self.segments[marker[1]] = start
+                    line = line[:marker.start()]
+                    clock = INLINE.match(line) if transcript else None
+                    if clock and clock["time"]:
+                        tags.append("turn-hour" if clock["time"].count(":") == 2 else "turn")
+                if line.startswith(("# ", "## ", "### ")):
+                    level, line = line.split(" ", 1)
+                    tags.append("heading" if len(level) <= 2 else "subheading")
+                elif line.lstrip().startswith("> "):
+                    tags.append("quote")
+                    line = line.lstrip()[2:]
+                elif line.startswith(("- ", "* ")):
+                    tags.append("bullet")
+                    line = "•  " + line[2:]
                 self._inline(line)
-                self.text.tag_add(style, start, "end-1c")
+                for tag in tags:
+                    self.text.tag_add(tag, start, "end-1c")
                 self.text.insert("end", "\n", ())
-                continue
-            if line.strip().startswith("```"):
-                in_code = not in_code
-                continue
-            if in_code:
-                self.text.insert("end", line + "\n", ("code",))
-                continue
-            if SOURCE_COMMENT.fullmatch(line):
-                continue
-            if not line.strip():
-                paragraph_gap = True
-                continue
-            start = self.text.index("end-1c")
-            tags = ["gap"] if paragraph_gap and start != "1.0" else []
-            paragraph_gap = False
-            marker = BLOCK.search(line)
-            if marker:
-                self.segments[marker[1]] = start
-                line = line[:marker.start()]
-                clock = INLINE.match(line) if transcript else None
-                if clock and clock["time"]:
-                    tags.append("turn-hour" if clock["time"].count(":") == 2 else "turn")
-            if line.startswith(("# ", "## ", "### ")):
-                level, line = line.split(" ", 1)
-                tags.append("heading" if len(level) <= 2 else "subheading")
-            elif line.lstrip().startswith("> "):
-                tags.append("quote")
-                line = line.lstrip()[2:]
-            elif line.startswith(("- ", "* ")):
-                tags.append("bullet")
-                line = "•  " + line[2:]
-            self._inline(line)
-            for tag in tags:
-                self.text.tag_add(tag, start, "end-1c")
-            self.text.insert("end", "\n", ())
         self.text.tag_add("column", "1.0", "end")
         self.text.configure(state="disabled")
         self.text.yview_moveto(0)

@@ -25,10 +25,38 @@ await until(() => query('[role="tab"][aria-selected="true"]')?.textContent === '
 const accent = document.documentElement.style.getPropertyValue('--accent').trim();
 if (accent !== window.__lectureState.theme.colors.accent) throw new Error('Desktop accent was not applied');
 
-query('button[aria-label="Read this passage in the transcript"]').click();
+async function openSources(expectedLabel) {
+  const toggle = await until(() => [...document.querySelectorAll('article button[aria-expanded]')]
+    .find(button => button.textContent.trim() === expectedLabel), expectedLabel);
+  if (toggle.getAttribute('aria-expanded') !== 'false') throw new Error('Source passages should start folded');
+  toggle.click();
+  await until(() => toggle.getAttribute('aria-expanded') === 'true', 'expanded source passages');
+}
+
+await openSources('2 source passages');
+const first = await until(() => query('button[aria-label="Read this passage in the transcript"]'), 'sample citation');
+first.click();
 await until(() => query('[role="tab"][aria-selected="true"]')?.textContent === 'Transcript'
   && document.activeElement?.dataset.segment === 's0002'
   && document.activeElement.hasAttribute('data-highlighted'), 'focused transcript citation');
+
+const oldLecture = [...document.querySelectorAll('.lecture-row')].find(button => button.textContent.includes('Optics workshop'));
+oldLecture.click();
+await until(() => query('[role="tab"][aria-selected="true"]')?.textContent === 'Keynotes'
+  && query('article')?.innerText.includes('Use the same lens for all three trials.'), 'older keynote takeaway');
+if (query('article').innerText.includes('Even for the last trial?')) throw new Error('Older quotes should start folded');
+await openSources('6 source passages');
+await until(() => query('article').innerText.includes('Even for the last trial?'), 'original quoted question');
+const oldLinks = document.querySelectorAll('article button[aria-label="Read this passage in the transcript"]');
+if (oldLinks.length !== 6) throw new Error('Each original passage needs its own transcript link');
+oldLinks[5].click();
+await until(() => document.activeElement?.dataset.segment === 's0006', 'last older citation');
+
+[...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === 'Full notes').click();
+await openSources('6 timestamps');
+const lastTime = await until(() => query('button[aria-label="Read transcript at 00:18"]'), 'grouped note citation');
+lastTime.click();
+await until(() => document.activeElement?.dataset.segment === 's0006', 'citation from Full notes');
 
 query('button[aria-label="Settings"]').click();
 await until(() => query('[role="dialog"] input[type="password"]'), 'key field in Settings');
@@ -50,6 +78,33 @@ await until(() => query('main h1')?.textContent === 'Field methods' && !query('[
   'saved lecture and acknowledged form');
 return true;
 """
+
+
+def write_old_keynotes(library):
+    """An offline lecture in the pre-Remarks export format."""
+    from lecture_asides.library import put_json
+    from lecture_asides.speaker_names import export_pages
+
+    lecture = library.create("Optics workshop", "Physics")
+    lines = [
+        ("Speaker 1", "Choose a lens before starting."),
+        ("Speaker 2", "Can I change it after the first trial?"),
+        ("Speaker 1", "Use the same lens throughout."),
+        ("Speaker 2", "Even for the last trial?"),
+        ("Speaker 1", "Yes."),
+        ("Speaker 1", "All three trials use the same lens."),
+    ]
+    segments = [
+        dict(id=f"s{index:04}", start=index * 3, end=index * 3 + 2, speaker=speaker, text=text)
+        for index, (speaker, text) in enumerate(lines, 1)
+    ]
+    point = {"kind": "clarification", "text": "Use the same lens for all three trials.",
+             "evidence": [seg["id"] for seg in segments]}
+    section = {"heading": "Comparing trials", "points": [{"text": point["text"], "evidence": point["evidence"]}]}
+    analysis = {"notes": [section], "keynotes": [point], "roles": []}
+    put_json(lecture.state / "analysis.json", analysis)
+    put_json(lecture.state / "transcript.json", segments)
+    export_pages(lecture, segments, analysis)
 
 
 def exercise_desktop(vault):
@@ -90,6 +145,7 @@ class WebWindowTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             vault = root / "Vault"
+            write_old_keynotes(Library(vault))
             env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(root / "config"),
                    "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache"),
                    "XDG_STATE_HOME": str(root / "state"), "GSETTINGS_BACKEND": "memory",
