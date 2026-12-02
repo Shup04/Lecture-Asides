@@ -45,7 +45,10 @@ def export_pages(lecture, segments, analysis=None, *, include_notes=True):
     pages = {"Transcripts": markdown.transcript_markdown(lecture, segments, analysis, **options)}
     if include_notes and analysis is not None:
         pages.update(markdown.note_pages(lecture, segments, analysis, **options))
-    return {folder: lecture.export(folder, content) for folder, content in pages.items()}
+    results = {folder: lecture.export(folder, content) for folder, content in pages.items()}
+    from .folders import refresh_index
+    refresh_index(lecture)
+    return results
 
 
 def _name(value):

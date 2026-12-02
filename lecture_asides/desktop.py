@@ -112,7 +112,7 @@ class Desktop:
         return rows
 
     def page_path(self, identifier: str, folder: str) -> Path:
-        if folder not in ("Transcripts", "Notes", "Keynotes"):
+        if folder not in ("Transcripts", "Notes", "Keynotes", "Remarks"):
             raise ValueError(f"Unknown lecture page: {folder}")
         lecture = self.library.open(identifier)
         path = self.library.vault / folder / f"{lecture.id}.md"
@@ -170,15 +170,20 @@ class Desktop:
     def stop_recording(self, identifier: str) -> str:
         return self._command("record", "stop", identifier)
 
+    def attach_audio(self, identifier, source=None):
+        if source is None:
+            return self._command("record", "start", "--lecture", identifier)
+        return self._command("import", str(Path(source).resolve()), "--lecture", identifier)
+
     def transcribe(self, identifier: str, diarize: bool = True, *, progress=None, cancel_event=None) -> str:
         args = ["transcribe", identifier]
         if not diarize:
             args.append("--no-diarize")
         return self._command(*args, progress=progress, cancel_event=cancel_event)
 
-    def notes(self, identifier: str, *, api_key=None) -> str:
+    def notes(self, identifier: str, *, api_key=None, upgrade=False) -> str:
         env = dict(os.environ, OPENAI_API_KEY=api_key) if api_key is not None else None
-        return self._command("notes", identifier, env=env)
+        return self._command("notes", identifier, *(["--upgrade"] if upgrade else []), env=env)
 
     def delete_transcript(self, identifier: str) -> str:
         return self._command("delete-transcript", identifier)

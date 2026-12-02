@@ -10,11 +10,12 @@ TEXT = "#f1ebe4"
 MUTED = "#b8aaa0"
 ACCENT = "#f2b482"
 TIME = r"(?:\d{2,}:)?\d{2}:\d{2}"
-HEADER = re.compile(r"^# .+ — (Notes|Keynotes|Transcript)\n\n\d{4}-\d{2}-\d{2}(?: · [^\n]+)?\n+")
+HEADER = re.compile(r"^# .+ — (Notes|Keynotes|Remarks|Transcript)\n\n\d{4}-\d{2}-\d{2}(?: · [^\n]+)?\n+")
 NAV = {
     "Transcript": re.compile(r"^!\[\[Recordings/[a-z0-9-]+/audio\.mp3\]\](?:\n+|$)"),
-    "Notes": re.compile(r"^\[\[Transcripts/([a-z0-9-]+)\|Full transcript\]\] · \[\[Keynotes/\1\|Keynotes\]\](?:\n+|$)"),
-    "Keynotes": re.compile(r"^\[\[Notes/([a-z0-9-]+)\|Full notes\]\] · \[\[Transcripts/\1\|Full transcript\]\](?:\n+|$)"),
+    "Notes": re.compile(r"^\[\[Transcripts/([a-z0-9-]+)\|Full transcript\]\] · \[\[Keynotes/\1\|Keynotes\]\](?: · \[\[Remarks/\1\|Remarks\]\])?(?:\n+|$)"),
+    "Keynotes": re.compile(r"^\[\[Notes/([a-z0-9-]+)\|Full notes\]\] · \[\[Transcripts/\1\|Full transcript\]\](?: · \[\[Remarks/\1\|Remarks\]\])?(?:\n+|$)"),
+    "Remarks": re.compile(r"^\[\[Notes/([a-z0-9-]+)\|Full notes\]\] · \[\[Transcripts/\1\|Full transcript\]\](?:\n+|$)"),
 }
 INLINE = re.compile(
     r"\\(?P<escaped>[\\`*_\[\]|#^~=])"

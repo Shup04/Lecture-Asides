@@ -15,7 +15,7 @@ import time
 import tkinter as tk
 from tkinter import font, messagebox, simpledialog, ttk
 
-from . import jobs as transcriptions, obsidian
+from . import folders, jobs as transcriptions, obsidian
 from .chooser import choose_path
 from .demo import load_demo
 from .desktop import Desktop
@@ -36,8 +36,12 @@ TEXT = "#f1ebe4"
 MUTED = "#b8aaa0"
 ACCENT = "#f2b482"
 INK = "#271b12"
-TABS = {"Keynotes": "Keynotes", "Notes": "Full notes", "Transcripts": "Transcript"}
+TABS = {"Keynotes": "Keynotes", "Notes": "Full notes", "Remarks": "Remarks", "Transcripts": "Transcript"}
 ACTIVE_JOBS = transcriptions.ACTIVE
+
+
+def can_attach_audio(row):
+    return row and row.status == "empty" and not (row.has_transcript or row.has_notes or row.has_deleted_transcript)
 
 
 def button(parent, text, command, *, primary=False, flat=False):
@@ -116,6 +120,7 @@ class App:
         self.notes_api_key = os.environ.get("OPENAI_API_KEY", "").strip()
         self.player = Player()
         self.rows = []
+        self.folder_filter = None
         self.last_media_directory = None
         self.selected = None
         self.tab = "Keynotes"
@@ -152,6 +157,7 @@ class App:
         self.record_btn.pack(side="right")
         self.import_btn = button(header, "Import file", self.import_file)
         self.import_btn.pack(side="right", padx=9)
+        button(header, "New lecture…", self.new_lecture).pack(side="right")
         tk.Frame(root, bg=BORDER, height=1).pack(fill="x")
 
         footer = tk.Frame(root, bg=SIDE, padx=16, pady=5)
@@ -168,7 +174,13 @@ class App:
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
         tk.Frame(body, bg=BORDER, width=1).pack(side="left", fill="y")
-        label(side, "Library", 14, bold=True).pack(anchor="w", padx=18, pady=(22, 12))
+        library_header = tk.Frame(side, bg=SIDE)
+        library_header.pack(fill="x", padx=8, pady=(10, 2))
+        label(library_header, "Library", 14, bold=True).pack(side="left", padx=5)
+        button(library_header, "Folders ▾", self.folder_menu, flat=True).pack(side="right")
+        self.folder_box = ttk.Combobox(side, state="readonly", width=18)
+        self.folder_box.pack(fill="x", padx=9, pady=(0, 6))
+        self.folder_box.bind("<<ComboboxSelected>>", self.filter_changed)
         self.library_list = tk.Listbox(side, bg=SIDE, fg=TEXT, selectbackground="#48372b",
                                        selectforeground="#ffdcc1", highlightcolor=ACCENT,
                                        highlightbackground=SIDE, highlightthickness=1, borderwidth=0,
@@ -192,14 +204,28 @@ class App:
 
     def refresh(self, select=None):
         self.rows = self.desktop.list_lectures()
+        try:
+            paths, members = folders.catalog(self.desktop.library)
+        except (OSError, ValueError) as exc:
+            paths, members = [], {}
+            self.notice = f"Lecture folders unavailable · {exc}"
+        self.folder_members = members
+        if self.folder_filter and self.folder_filter not in paths:
+            self.folder_filter = None
+        if select and self.folder_filter is not None and members.get(select, "") != self.folder_filter:
+            self.folder_filter = members.get(select, "")
+        self.folder_options = [None, "", *paths]
+        self.folder_box.configure(values=["All lectures", "Unfiled lectures", *["Folder · " + p for p in paths]])
+        self.folder_box.current(self.folder_options.index(self.folder_filter))
+        self.visible_rows = [r for r in self.rows if self.folder_filter is None or members.get(r.id, "") == self.folder_filter]
         self.library_list.delete(0, "end")
-        for row in self.rows:
+        for row in self.visible_rows:
             prefix = "● " if row.status == "recording" else ""
             self.library_list.insert("end", prefix + row.title)
         target = select or self.selected
-        row = next((r for r in self.rows if r.id == target), self.rows[0] if self.rows else None)
+        row = next((r for r in self.visible_rows if r.id == target), self.visible_rows[0] if self.visible_rows else None)
         if row:
-            i = self.rows.index(row)
+            i = self.visible_rows.index(row)
             self.library_list.selection_set(i)
             self.library_list.activate(i)
             self.library_list.see(i)
@@ -208,8 +234,8 @@ class App:
 
     def on_select(self, _event):
         indexes = self.library_list.curselection()
-        if indexes and indexes[0] < len(self.rows):
-            row = self.rows[indexes[0]]
+        if indexes and indexes[0] < len(self.visible_rows):
+            row = self.visible_rows[indexes[0]]
             if row.id != self.selected:
                 self.refresh(row.id)
 
@@ -238,11 +264,11 @@ class App:
     def _welcome(self):
         center = tk.Frame(self.main, bg=BG)
         center.place(relx=0.5, rely=0.43, anchor="center")
-        label(center, "Try a sample lecture", 23, bold=True).pack(anchor="w")
-        desc = label(center, "Play a short classroom exchange, then follow a note about the lab deadline back to the speaker.", 12, MUTED)
+        label(center, "Create your first lecture" if self.folder_filter is None else "This folder is empty", 20, bold=True).pack(anchor="w")
+        desc = label(center, "Start with slides, a recording, or just a lecture title.", 12, MUTED)
         desc.configure(wraplength=354)
         desc.pack(anchor="w", pady=(8, 18))
-        button(center, "Open sample lecture", self.sample, primary=True).pack(anchor="w")
+        button(center, "New lecture…", self.new_lecture, primary=True).pack(anchor="w")
 
     def _lecture(self, row):
         title = label(self.main, row.title, 20, bold=True)
@@ -251,6 +277,7 @@ class App:
         meta = tk.Frame(self.main, bg=BG)
         meta.pack(fill="x", pady=(2, 8))
         label(meta, "   ·   ".join(filter(None, (row.course, row.date))), 10, MUTED).pack(side="left")
+        button(meta, "Materials…", self.show_materials, flat=True).pack(side="right")
         if not row.course:
             button(meta, "Add course…", self.assign_course, flat=True).pack(side="left", padx=6)
         if row.has_transcript and not row.has_deleted_transcript:
@@ -261,6 +288,26 @@ class App:
             button(meta, "Marked moments", self.show_markers, flat=True).pack(side="right")
         if self.player.duration:
             self._audio_bar()
+        if can_attach_audio(row):
+            from .materials import list_materials
+            library = self.desktop.library
+            items = list_materials(library.open(row.id))
+            label(self.main, "Lecture materials", 14, bold=True).pack(anchor="w", pady=(12, 4))
+            for item in items:
+                label(self.main, f"{item.title} · {item.pages} pages", 11).pack(anchor="w")
+            button(self.main, "Review materials…" if items else "Add slides or textbook…",
+                   self.show_materials, primary=True).pack(anchor="w", pady=6)
+            audio = tk.Frame(self.main, bg=BG)
+            audio.pack(anchor="w", pady=5)
+            button(audio, "Import recording…", self.attach_recording).pack(side="left")
+            button(audio, "Record here…", self.record_here).pack(side="left", padx=6)
+            path = items[0].pdf if len(items) == 1 else None
+            if row.id in self.folder_members:
+                path = library.vault / "Notes/Library" / self.folder_members[row.id] / f"{row.id}.md"
+            self.obsidian_button = button(audio, "Open in Obsidian", lambda: self.open_obsidian_page(path))
+            self.obsidian_button.configure(state="normal" if path else "disabled")
+            self.obsidian_button.pack(side="left")
+            return
         if row.status in ("recording", "interrupted"):
             phrase = "Recording from the microphone" if row.status == "recording" else "Interrupted recording"
             label(self.main, phrase, 12, ACCENT, True).pack(anchor="w", pady=8)
@@ -331,6 +378,10 @@ class App:
                 message.configure(wraplength=420)
                 message.pack(anchor="w", pady=(2, 5))
         if page is not None:
+            if folder == "Remarks" and not in_trash:
+                from .material_matches import show_matches
+                button(self.content, "Find related material…", lambda: show_matches(self),
+                       flat=True).pack(side="bottom", anchor="e")
             family = font.nametofont("TkDefaultFont").actual("family")
             self.reader = Reader(self.content, play_at=self.play_at, jump_to=self.jump_to, font_family=family)
             self.reader.pack(fill="both", expand=True)
@@ -342,12 +393,16 @@ class App:
         if folder == "Transcripts" and job.get("status") in ("failed", "cancelled"):
             return
         state = self.row.status
+        if folder == "Remarks" and self.row.has_notes and self.row.has_transcript:
+            label(self.content, "Generate a summary and cited remarks for this older lecture.", 11, MUTED).pack(anchor="w", pady=12)
+            button(self.content, "Generate remarks…", lambda: self.generate(upgrade=True), primary=True).pack(anchor="w")
+            return
         if state in ("recording", "interrupted", "busy"):
             text = "Finish the recording to prepare a transcript."
         elif not self.row.has_transcript:
             text = "Transcribe the recording on this computer to see who said what."
         else:
-            text = "Generate full notes and keynotes from this transcript with OpenAI."
+            text = "Generate full notes, summary keynotes, and cited remarks from this transcript."
         prompt = label(self.content, text, 12, MUTED)
         prompt.configure(wraplength=400)
         prompt.pack(anchor="w", pady=(26, 12))
@@ -389,9 +444,11 @@ class App:
 
     def controls(self):
         recording = next((r for r in self.rows if r.status == "recording"), None)
-        self.record_btn.configure(text="Stop recording" if recording else "Record lecture",
+        empty = can_attach_audio(self.row)
+        self.record_btn.configure(text="Stop recording" if recording else ("Record here…" if empty else "Record lecture"),
                                   state="disabled" if "capture" in self.jobs else "normal")
-        self.import_btn.configure(state="disabled" if "work" in self.jobs else "normal")
+        self.import_btn.configure(text="Import recording…" if empty else "Import file",
+                                  state="disabled" if "work" in self.jobs else "normal")
         self.sample_btn.configure(state="disabled" if "work" in self.jobs else "normal")
         if self.transcript_action is not None:
             busy = self.background.get(self.selected, {}).get("status") in ACTIVE_JOBS
@@ -444,8 +501,98 @@ class App:
         self.task("work", "Opening sample…", lambda: load_demo(self.desktop.library).id,
                   lambda key: self.finished("Sample ready", key))
 
+    def filter_changed(self, _event=None):
+        self.folder_filter = self.folder_options[self.folder_box.current()]
+        self.refresh()
+
+    def folder_menu(self):
+        menu = tk.Menu(self.root, tearoff=False)
+        menu.add_command(label="New folder…", command=self.new_folder)
+        menu.add_command(label="Move lecture to folder…", command=self.move_lecture,
+                         state="normal" if self.selected else "disabled")
+        menu.tk_popup(self.folder_box.winfo_rootx(), self.folder_box.winfo_rooty())
+
+    def new_folder(self):
+        parent = self.folder_filter or ""
+        name = simpledialog.askstring("New folder", f"Folder name inside {parent or 'Library'}", parent=self.root)
+        if name is not None:
+            try:
+                self.folder_filter = folders.create_folder(self.desktop.library, name, parent)
+            except (ValueError, OSError) as exc:
+                messagebox.showerror("New folder", str(exc), parent=self.root)
+                return
+            self.finished("Folder created")
+
+    def folder_field(self, frame, current):
+        paths, _ = folders.catalog(self.desktop.library)
+        label(frame, "Folder", 10, MUTED).pack(anchor="w", pady=(5, 3))
+        options = ["", *paths]
+        box = ttk.Combobox(frame, values=["Unfiled lectures", *["Folder · " + p for p in paths]], state="readonly")
+        box.pack(fill="x", ipady=3)
+        box.current(options.index(current or "") if current in options else 0)
+        return lambda: options[box.current()]
+
+    def new_lecture(self):
+        win, frame = self.dialog("New lecture")
+        title = self.field(frame, "Lecture title")
+        course = self.field(frame, "Course (optional)")
+        folder = self.folder_field(frame, self.folder_filter)
+        title.focus_set()
+
+        def submit(_event=None):
+            try:
+                lecture = folders.create_lecture(self.desktop.library, title.get(), course.get(), folder())
+            except (ValueError, OSError) as exc:
+                messagebox.showerror("New lecture", str(exc), parent=win)
+                return
+            win.destroy()
+            self.finished("Lecture created", lecture.id)
+
+        button(frame, "Create lecture", submit, primary=True).pack(anchor="e", pady=(12, 0))
+        win.bind("<Return>", submit)
+
+    def move_lecture(self):
+        lecture = self.desktop.library.open(self.selected)
+        win, frame = self.dialog("Move lecture")
+        _, members = folders.catalog(self.desktop.library)
+        folder = self.folder_field(frame, members.get(lecture.id, ""))
+
+        def submit():
+            try:
+                folders.file_lecture(lecture, folder())
+            except (ValueError, OSError) as exc:
+                messagebox.showerror("Move lecture", str(exc), parent=win)
+                return
+            win.destroy()
+            self.finished("Lecture moved", lecture.id)
+
+        button(frame, "Move lecture", submit, primary=True).pack(anchor="e", pady=(12, 0))
+
+    def show_materials(self):
+        from .materials_ui import show_materials
+        show_materials(self)
+
+    def attach_recording(self):
+        identifier = self.selected
+        parent_xid = int(str(self.root.wm_frame()), 0)
+
+        def attach(path):
+            if path is not None:
+                self.last_media_directory = path.parent
+                self.task("work", "Importing recording…", lambda: self.desktop.attach_audio(identifier, path),
+                          lambda key: self.finished("Recording attached", key))
+
+        self.task("work", "Choosing a recording…",
+                  lambda: choose_path(initial_directory=self.last_media_directory, parent_xid=parent_xid), attach)
+
+    def record_here(self):
+        self.capture_dialog(identifier=self.selected)
+
     def import_file(self):
         if "work" in self.jobs:
+            return
+        if can_attach_audio(self.row):
+            self.attach_recording()
             return
         parent_xid = int(str(self.root.wm_frame()), 0)
 
@@ -463,6 +610,8 @@ class App:
         active = next((r for r in self.rows if r.status == "recording"), None)
         if active:
             self.stop_record(active.id)
+        elif can_attach_audio(self.row):
+            self.record_here()
         else:
             self.capture_dialog()
 
@@ -525,12 +674,18 @@ class App:
         field.pack(fill="x", ipady=6)
         return field
 
-    def capture_dialog(self, source=None):
+    def capture_dialog(self, source=None, identifier=None):
         win, frame = self.dialog("Import lecture" if source else "Record lecture")
-        title = self.field(frame, "Lecture title", source.stem if source else f"Lecture · {date.today().isoformat()}")
-        title.focus_set()
-        title.selection_range(0, "end")
-        course = self.field(frame, "Course (optional)")
+        destination = self.folder_filter
+        if identifier:
+            label(frame, self.desktop.library.open(identifier).metadata["title"], 12, bold=True).pack(anchor="w")
+        else:
+            title = self.field(frame, "Lecture title", source.stem if source else f"Lecture · {date.today().isoformat()}")
+            title.focus_set()
+            title.selection_range(0, "end")
+            course = self.field(frame, "Course (optional)")
+            if destination:
+                label(frame, "Folder · " + destination, 10, MUTED).pack(anchor="w", pady=5)
         if not source:
             label(frame, "Recording continues if you close this window.", 9, MUTED).pack(anchor="w", pady=(8, 0))
             level = label(frame, "", 9, MUTED)
@@ -543,17 +698,28 @@ class App:
             button(frame, "Check microphone", check_mic, flat=True).pack(anchor="w")
 
         def submit(_event=None):
+            if identifier:
+                win.destroy()
+                self.task("capture", "Starting microphone…", lambda: self.desktop.attach_audio(identifier),
+                          lambda key: self.finished("Recording · use Stop recording when finished", key))
+                return
             name, subject = title.get().strip(), course.get().strip()
             if not name:
                 title.focus_set()
                 return
             win.destroy()
+            def saved(key, notice):
+                try:
+                    folders.file_lecture(self.desktop.library.open(key), destination or "")
+                except (OSError, ValueError) as exc:
+                    notice += f" · Could not update the folder index: {exc}"
+                self.finished(notice, key)
             if source:
                 self.task("work", "Importing audio…", lambda: self.desktop.import_file(source, name, subject),
-                          lambda key: self.finished("Audio imported", key))
+                          lambda key: saved(key, "Audio imported"))
             else:
                 self.task("capture", "Starting microphone…", lambda: self.desktop.start_recording(name, subject),
-                          lambda key: self.finished("Recording · use Stop recording when finished", key))
+                          lambda key: saved(key, "Recording · use Stop recording when finished"))
 
         button(frame, "Import file" if source else "Start recording", submit, primary=True).pack(anchor="e", pady=(16, 0))
         win.bind("<Return>", submit)
@@ -656,7 +822,7 @@ class App:
             self.queue_view.lift()
         self.poll_queue(force=True)
 
-    def generate(self):
+    def generate(self, *, upgrade=False):
         if "work" in self.jobs:
             return
         identifier = self.selected
@@ -665,9 +831,10 @@ class App:
             show_setup(self)
             return
         if messagebox.askokcancel("Generate notes with OpenAI",
-                                  "Send this lecture’s transcript to the OpenAI API for full notes and keynotes? API usage is billed to your account.",
+                                  "Send this transcript to the OpenAI API for full notes, a summary, and cited remarks? API usage is billed to your account.",
                                   parent=self.root):
-            self.task("work", "Generating notes…", lambda: self.desktop.notes(identifier, api_key=api_key),
+            options = {"upgrade": True} if upgrade else {}
+            self.task("work", "Generating notes…", lambda: self.desktop.notes(identifier, api_key=api_key, **options),
                       lambda _: self.after_notes(identifier))
 
     def after_notes(self, identifier):
@@ -807,8 +974,12 @@ class App:
             course_review = self.root.children.get("course_review")
             if course_review is not None:
                 course_review.destroy()
+            for child in self.root.winfo_children():
+                if child.winfo_name().startswith("materials_"):
+                    child.destroy()
             self.desktop = desktop
             self.selected = None
+            self.folder_filter = None
             self.background = {}
             self.finished("Vault opened")
             self.attach_queue()

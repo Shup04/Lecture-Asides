@@ -21,14 +21,23 @@ def parser():
     jobs.add_commands(commands)
     commands.add_parser("init", help="prepare the lecture directories in a vault")
     commands.add_parser("list", help="list lectures captured on this machine")
+    new = commands.add_parser("new", help="create a lecture before adding a recording or slides")
+    new.add_argument("title")
+    new.add_argument("--course", default="")
+    new.add_argument("--folder", default="", help="existing lecture folder")
+    folder = commands.add_parser("folder", help="create a lecture folder")
+    folder.add_argument("name")
+    folder.add_argument("--parent", default="")
     ingest = commands.add_parser("import", help="import local audio or video; omit the file to use the file picker")
     ingest.add_argument("file", type=Path, nargs="?")
     ingest.add_argument("--title")
     ingest.add_argument("--course", default="")
+    ingest.add_argument("--lecture", help="attach audio to an existing lecture ID")
     record = commands.add_parser("record", help="control the background microphone recorder")
     controls = record.add_subparsers(dest="operation", required=True)
     start = controls.add_parser("start")
-    start.add_argument("--title", required=True)
+    start.add_argument("--title")
+    start.add_argument("--lecture", help="record into an existing lecture ID")
     start.add_argument("--course", default="")
     start.add_argument("--device", default="default", help="PulseAudio/PipeWire-Pulse source name")
     controls.add_parser("status")
@@ -41,6 +50,7 @@ def parser():
     commands.add_parser("restore-transcript", help="restore the deleted transcript and its edits").add_argument("id")
     notes = commands.add_parser("notes", help="send the transcript to OpenAI for notes, keynotes and possible roles")
     notes.add_argument("id")
+    notes.add_argument("--upgrade", action="store_true", help="generate scoped remarks and summary keynotes for legacy notes")
     sync = commands.add_parser("sync", help="opt-in Git sync for the vault's Markdown")
     git = sync.add_subparsers(dest="operation", required=True)
     git.add_parser("init").add_argument("--remote", required=True, help="your dedicated private GitHub repository URL")
@@ -55,17 +65,27 @@ def pick_media():
 
 
 def ingest(library, args, source=None):
-    title = args.title if args.title is not None else source.stem
-    lecture = library.create(title, args.course)
+    existing = getattr(args, "lecture", None)
+    if existing:
+        if args.title or args.course:
+            raise ValueError("Choose an existing lecture or provide a title and course for a new one.")
+        lecture = library.open(existing)
+    else:
+        title = args.title if args.title is not None else (source.stem if source else "")
+        lecture = library.create(title, args.course)
     try:
         with lock(lecture.state):
+            if existing and (lecture.has_deleted_transcript or (lecture.state / "transcript.json").is_file()
+                             or (lecture.state / "analysis.json").is_file()
+                             or (library.vault / "Keynotes" / f"{lecture.id}.md").is_file()):
+                raise ValueError("This lecture already has transcript evidence. Create a new lecture for different audio.")
             if source is None:
                 capture.start_recording(lecture.media, device=args.device)
             else:
                 capture.import_media(lecture.media, source)
     except (RuntimeError, ValueError, OSError):
         # Keep recoverable recordings and only remove a fresh, unused entry.
-        if capture.recording_status(lecture.media) == "empty":
+        if not existing and capture.recording_status(lecture.media) == "empty":
             (lecture.media / ".recorder.log").unlink(missing_ok=True)
             lecture.media.rmdir()
             (lecture.state / "lecture.json").unlink()
@@ -87,6 +107,12 @@ def run(args):
     elif args.action == "list":
         for lecture in library.lectures():
             print(f"{lecture.id}\t{capture.recording_status(lecture.media)}\t{lecture.metadata['title']}")
+    elif args.action in ("new", "folder"):
+        from . import folders
+        if args.action == "folder":
+            print(folders.create_folder(library, args.name, args.parent))
+        else:
+            print(folders.create_lecture(library, args.title, args.course, args.folder).id)
     elif args.action == "queue":
         jobs.command(library, args)
     elif args.action == "import":
@@ -181,9 +207,14 @@ def process(lecture, args):
         else:
             raise ValueError("Use 'transcribe ID' to create a local transcript first.")
         analysis = get_json(analysis_file) if analysis_file.is_file() else None
-        if args.action == "notes" and analysis is None:
-            analysis = providers.extract_notes(segments)
-            put_json(analysis_file, analysis)
+        if args.action == "notes" and (analysis is None or (getattr(args, "upgrade", False) and "remarks" not in analysis)):
+            updated = providers.extract_notes(segments)
+            if analysis is not None:
+                backup = lecture.state / "analysis-before-remarks.json"
+                if not backup.exists():
+                    put_json(backup, analysis)
+            put_json(analysis_file, updated)
+            analysis = updated
         for result in export_pages(lecture, segments, analysis, include_notes=args.action == "notes").values():
             print(result)
     if args.action == "notes" and (course := lecture.metadata.get("course", "").strip()):

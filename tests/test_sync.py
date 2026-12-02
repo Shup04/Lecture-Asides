@@ -42,15 +42,16 @@ class VaultSyncTests(unittest.TestCase):
         return second
 
     def test_two_devices_and_privacy(self):
-        for name in ["Notes/Stats/week 1.md", "Keynotes/week 1.md", "Transcripts/week 1.md",
+        for name in ["Notes/Stats/week 1.md", "Keynotes/week 1.md", "Remarks/week 1.md", "Transcripts/week 1.md",
+                     "Materials/lecture/source.pdf", "Materials/lecture/.analysis.json",
                      "Recordings/lab/audio.mp3", ".lecture-asides/private.md",
                      "Notes/photo.png", "Notes/.secret/hidden.md", ".obsidian/foo.json"]:
             self.put(name)
         sync_vault(self.vault)
-        for name in ["Recordings/lab/audio.mp3", ".lecture-asides/private.md", ".obsidian/foo.json"]:
+        for name in ["Recordings/lab/audio.mp3", "Materials/lecture/source.pdf", ".lecture-asides/private.md", ".obsidian/foo.json"]:
             self.assertEqual(git(self.vault, "check-ignore", name), name)
         self.assertEqual(set(git(self.server, "ls-tree", "-r", "--name-only", "main").splitlines()),
-                         {".lecture-asides-vault", "Keynotes/week 1.md", "Notes/Stats/week 1.md"})
+                         {".lecture-asides-vault", "Keynotes/week 1.md", "Notes/Stats/week 1.md", "Remarks/week 1.md"})
         second = self.clone()
         self.put("Notes/pc.md")
         (second / "Notes/laptop.md").write_text("from the laptop")

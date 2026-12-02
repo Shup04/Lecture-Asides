@@ -98,7 +98,7 @@ def show_setup(app):
         client = "Client available" if have_client else "Client missing"
         key = "API key configured" if app.notes_api_key else "API key missing"
         section("OpenAI notes", f"{client} · {key}",
-                "Enter or replace your OpenAI API key for this session. Generating notes sends the transcript to OpenAI.")
+                "The session key is used when you choose to send transcript text or selected document pages for notes.")
         key_row = tk.Frame(body, bg=SURFACE)
         entry = tk.Entry(key_row, name="api_key", width=24, show="•", exportselection=False,
                          bg=BACKGROUND, fg=TEXT, insertbackground=TEXT)
@@ -126,6 +126,12 @@ def show_setup(app):
                 "Live capture uses the default microphone. File import uses the first audio track.")
         if not have_audio:
             actions(("Copy FFmpeg install", lambda: copy("sudo pacman -S --needed ffmpeg")))
+
+        pdf = all(shutil.which(name) for name in ("pdfinfo", "pdftoppm"))
+        slides = bool(shutil.which("libreoffice"))
+        section("Slides and textbooks",
+                f"PDF rendering {'available' if pdf else 'missing'} · PowerPoint rendering {'available' if slides else 'missing'}",
+                "PDF previews use Poppler. PowerPoint previews also need LibreOffice Impress.")
 
         section("Local transcription", "WhisperX available" if have_asr else "WhisperX missing",
                 "WhisperX runs on this computer. The first transcription downloads model files.")

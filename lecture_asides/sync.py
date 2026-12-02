@@ -81,7 +81,7 @@ def _check_origin(vault, expected):
 
 def _allowed(name, *, transcripts):
     parts = PurePosixPath(name).parts
-    roots = {"Notes", "Keynotes"}
+    roots = {"Notes", "Keynotes", "Remarks"}
     if transcripts:
         roots.add("Transcripts")
     return (
@@ -140,7 +140,7 @@ def init_sync(vault: Path, remote: str) -> None:
     with exclude.open("a+", encoding="utf-8", errors="surrogateescape") as file:
         file.seek(0)
         existing = file.read().splitlines()
-        patterns = [name for name in ["/Recordings/", "/.lecture-asides/", "/.obsidian/"] if name not in existing]
+        patterns = [name for name in ["/Recordings/", "/Materials/", "/.lecture-asides/", "/.obsidian/"] if name not in existing]
         if patterns:
             file.write("\n" + "\n".join(patterns) + "\n")
     _git(vault, "config", "--local", "lectureasides.remote", remote)
@@ -159,7 +159,7 @@ def _stage(vault, include_transcripts):
         marker.write_text(MARKER_TEXT)
     if marker.is_symlink() or not marker.is_file() or marker.read_text() != MARKER_TEXT:
         raise SyncError(f"Unexpected content in {MARKER}.")
-    roots = ["Notes", "Keynotes"]
+    roots = ["Notes", "Keynotes", "Remarks"]
     if include_transcripts:
         roots.append("Transcripts")
     files = _git(vault, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots)
