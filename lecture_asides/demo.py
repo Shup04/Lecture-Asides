@@ -46,7 +46,7 @@ def load_demo(library: Library) -> Lecture:
     with lock(library.state):
         lecture = next((item for item in library.lectures() if item.metadata.get("sample") == "physics-lab"), None)
         if lecture is None:
-            lecture = library.create("Physics lab briefing (sample)", "Physics 101 · Synthetic audio and prepared notes")
+            lecture = library.create("Pendulum lab (sample)", "Physics 101")
             lecture.metadata.update(demo=True, sample="physics-lab")
             put_json(lecture.state / "lecture.json", lecture.metadata)
 

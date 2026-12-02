@@ -147,10 +147,9 @@ class WindowTest(unittest.TestCase):
         (gates / "speech").touch()
         self.wait_for_queue(lambda: self.app.background[lecture.id]["status"] == "completed")
         self.assertEqual(self.app.selected, other.id)
-        index = next(i for i, row in enumerate(self.app.rows) if row.id == lecture.id)
-        self.app.library_list.selection_clear(0, "end")
-        self.app.library_list.selection_set(index)
-        self.app.on_select(None)
+        self.app.library_list.selection_set(lecture.id)
+        self.root.update()
+        self.assertEqual(self.app.selected, lecture.id)
         self.app.open_tab("Notes")
         actions = [w.cget("text") for w in self.app.content.winfo_children() if isinstance(w, tk.Button)]
         self.assertIn("Generate notes…", actions)
@@ -168,7 +167,7 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(review.winfo_exists())
 
     def test_sample_navigation_and_audio(self):
-        self.app.sample()
+        self.app.sample_btn.invoke()
         self.wait_for_jobs()
         self.assertEqual(self.app.tab, "Keynotes")
         self.assertEqual(len(self.app.rows), 1)
@@ -180,7 +179,9 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(self.app.tab, "Transcripts")
         self.assertTrue(self.app.reader.text.tag_ranges("target"))
         self.assertIn("Speaker 2", self.app.reader.text.get("1.0", "end"))
-        self.app.tabs["Notes"].invoke()
+        self.app.tabs["Keynotes"].focus_force()
+        self.app.tabs["Keynotes"].event_generate("<Right>")
+        self.assertEqual(self.root.focus_get(), self.app.tabs["Notes"])
         self.assertIn("Section deadlines", self.app.reader.text.get("1.0", "end"))
         if shutil.which("ffplay") and self.app.player.duration:
             with patch.dict(os.environ, SDL_AUDIODRIVER="dummy"):
