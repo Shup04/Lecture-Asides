@@ -253,6 +253,9 @@ class App:
         label(meta, "   ·   ".join(filter(None, (row.course, row.date))), 10, MUTED).pack(side="left")
         if not row.course:
             button(meta, "Add course…", self.assign_course, flat=True).pack(side="left", padx=6)
+        if row.has_transcript and not row.has_deleted_transcript:
+            from .speaker_ui import show_speakers
+            button(meta, "Speaker names…", lambda: show_speakers(self), flat=True).pack(side="left", padx=6)
         from .markers import list_markers
         if list_markers(self.desktop.library.open(row.id)) or row.status == "recording":
             button(meta, "Marked moments", self.show_markers, flat=True).pack(side="right")

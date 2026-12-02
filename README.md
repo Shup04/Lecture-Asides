@@ -79,6 +79,12 @@ In **Transcript**, **Delete transcript…** moves the saved transcript and any e
 
 The transcript assigns labels such as **Speaker 1** across that recording. Overlapping voices or a distant laptop microphone can lead to merged or misplaced turns. To produce a plain transcript without the gated diarization model, use `transcribe LECTURE_ID --no-diarize` on the first run. Repeating the command reuses the saved transcript. To try different model or speaker settings later while preserving existing citations, import the lecture's saved MP3 as a new lecture.
 
+## Review speaker names
+
+Open a lecture with a saved transcript and choose **Speaker names…**. Under **Speaker labels**, select a voice to see examples and replay the audio. When a student asks a question and the next voice says “Good question, Matia,” the app can suggest Matia for the student. It also recognizes explicit English self-introductions. Choose **Use suggestion** or type your own display name, then **Save changes**. You can change or clear a name later. Each lecture has its own labels.
+
+If the recognizer heard “Brian” throughout the lecture, use **Name spellings**. Enter **Brian** under **As transcribed** and **Ryan** under **Correct spelling**, then save. This updates matching names in the displayed transcript, full notes, and keynotes, even when speaker labels are unavailable. It also updates a previously accepted label with that spelling. Original speech recognition data, audio, timestamps, and citation links are preserved. Hand-edited Obsidian pages keep their edits and the app shows where it saved the revised drafts. Reviewing names runs locally and works with existing transcripts.
+
 ## Generate and review notes
 
 In the desktop app, open **Setup → OpenAI notes**, enter your key in the masked field, and choose **Use for this session**. Close Setup and choose **Generate notes…** for the saved transcript. The key stays in memory for this app session. For the CLI, set `OPENAI_API_KEY` in the local environment before generating notes.
