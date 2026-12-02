@@ -17,6 +17,7 @@ AUDIO_NAME = "audio.mp3"
 _PARTIAL = ".recording.mp3"
 _STATE = ".recorder.json"
 _LOG = ".recorder.log"
+_PROGRESS = ".recorder-progress"
 _ENCODING = [
     "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
     "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k",
@@ -129,6 +130,27 @@ def _microphone_input(device):
     return ["-f", "pulse", "-name", "Lecture Asides", "-i", device]
 
 
+def recording_position(directory):
+    """Return the encoder's media time for a live capture. Caller holds the media lock."""
+    fd = _recorder_fd(directory)
+    if fd is None:
+        return None
+    os.close(fd)
+    try:
+        with (directory / _PROGRESS).open("rb") as progress:
+            progress.seek(max(0, os.fstat(progress.fileno()).st_size - 4096))
+            # FFmpeg appends key=value records; ignore a concurrently written partial line.
+            lines = progress.read().split(b"\n")[:-1]
+        for line in reversed(lines):
+            key, _, value = line.partition(b"=")
+            if key == b"out_time_us" and value.isdigit():
+                return int(value) / 1_000_000
+        return 0.0
+    except FileNotFoundError:
+        # A recorder started by an older release has no machine-readable progress file.
+        return audio_duration(directory / _PARTIAL)
+
+
 def start_recording(lecture_dir: Path, device: str = "default") -> int:
     """Start a background FFmpeg recorder. Return once audio reaches disk."""
     _check_tools()
@@ -140,7 +162,8 @@ def start_recording(lecture_dir: Path, device: str = "default") -> int:
         _assert_empty(directory)
         # If this CLI dies before persisting the PID, EOF makes the shell exit without opening the mic.
         command = ["sh", "-c", 'read -r go && exec "$@"', "recorder",
-                   "ffmpeg", "-nostdin", "-loglevel", "error", *_microphone_input(device),
+                   "ffmpeg", "-nostdin", "-loglevel", "error", "-stats_period", "0.5",
+                   "-progress", str(directory / _PROGRESS), *_microphone_input(device),
                    *_ENCODING, "-n", str(partial)]
         with log.open("wb") as errors:
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -165,6 +188,7 @@ def start_recording(lecture_dir: Path, device: str = "default") -> int:
             if not partial.exists() or partial.stat().st_size <= 1024:
                 partial.unlink(missing_ok=True)
                 state_path.unlink(missing_ok=True)
+                (directory / _PROGRESS).unlink(missing_ok=True)
             raise
 
 
@@ -193,8 +217,10 @@ def stop_recording(lecture_dir: Path) -> Path:
                 os.close(fd)
         if not partial.exists():
             state_path.unlink(missing_ok=True)
+            (directory / _PROGRESS).unlink(missing_ok=True)
             raise ValueError("This lecture has no recording to finalize.")
         audio_duration(partial)
         partial.replace(audio)
         state_path.unlink(missing_ok=True)
+        (directory / _PROGRESS).unlink(missing_ok=True)
         return audio
