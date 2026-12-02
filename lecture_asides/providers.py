@@ -182,7 +182,9 @@ when a correction changes the meaning. Use an empty keynotes list if nothing qua
 Use plain text and attach the source segment IDs for EVERY point; the app supplies replay
 timestamps and exact transcript wording. Infer a tentative instructor or student role
 only when their own words support it. Copy the speaker label exactly and cite only
-that speaker's segments. Assign at most one role per speaker. Leave roles empty if
+that speaker's segments. In notes, attribute statements using the supplied speaker
+labels. Personal names mentioned in the exchange can belong to someone else.
+Assign at most one role per speaker. Leave roles empty if
 the speakers are unknown or the evidence is inconclusive. Never guess personal identities.
 """
 

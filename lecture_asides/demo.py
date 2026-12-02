@@ -3,8 +3,8 @@
 from importlib.resources import files
 import json
 
-from . import markdown
 from .library import Library, Lecture, atomic_write, get_json, lock, put_json
+from .speaker_names import export_pages
 
 
 def load_demo(library: Library) -> Lecture:
@@ -35,7 +35,5 @@ def load_demo(library: Library) -> Lecture:
             put_json(analysis_file, fixture["analysis"])
         segments = get_json(transcript_file)
         analysis = get_json(analysis_file)
-        lecture.export("Transcripts", markdown.transcript_markdown(lecture, segments, analysis))
-        for folder, content in markdown.note_pages(lecture, segments, analysis).items():
-            lecture.export(folder, content)
+        export_pages(lecture, segments, analysis)
     return lecture

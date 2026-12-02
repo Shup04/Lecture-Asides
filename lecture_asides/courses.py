@@ -1,6 +1,6 @@
 """Offline course review from cited lecture keynotes. Confirmed changes live in the vault."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date
 from io import BytesIO
 import hashlib
@@ -9,6 +9,7 @@ import json
 import re
 
 from .library import atomic_write, get_json, lock, put_json, subdir
+from . import markdown
 from .markdown import plain, timestamp
 
 
@@ -88,11 +89,13 @@ class Announcement:
     kind: str
     summary: str
     quotes: tuple[Quote, ...]
+    original_key: str = field(default="", compare=False)
 
     @property
     def key(self):
         # The exported Markdown folds whitespace. Use the same key on a notes-only device.
-        return _digest(self.lecture, self.kind, plain(self.summary), [(q.segment, plain(q.text)) for q in self.quotes])
+        return self.original_key or markdown.source_key(
+            self.lecture, self.kind, self.summary, [(q.segment, q.text) for q in self.quotes])
 
     @property
     def label(self):
@@ -154,23 +157,31 @@ def course_names(library):
 
 
 def _local_entries(lecture):
+    from .speaker_names import reviewed_names
     cache = lecture.state / "analysis.json"
     transcript = lecture.state / "transcript.json"
     if lecture.has_deleted_transcript or not (cache.is_file() and transcript.is_file()):
         return None
     if cache.is_symlink() or transcript.is_symlink():
         raise ValueError("Expected local analysis and transcript files inside the lecture folder.")
-    segments = {s["id"]: s for s in get_json(transcript)}
+    return _reviewed_entries(lecture, get_json(transcript), get_json(cache), reviewed_names(lecture))
+
+
+def _reviewed_entries(lecture, segments, analysis, review):
+    indexed = {s["id"]: s for s in segments}
+    names, corrections = review["names"], review["corrections"]
     meta = lecture.metadata
     entries = []
-    for item in get_json(cache)["keynotes"]:
+    for item in analysis["keynotes"]:
         evidence = list(dict.fromkeys(item["evidence"]))
-        if not evidence or any(s not in segments or not re.fullmatch(r"s[0-9]+", s) for s in evidence):
+        if not evidence or any(s not in indexed or not re.fullmatch(r"s[0-9]+", s) for s in evidence):
             continue
-        quotes = tuple(Quote(s, timestamp(segments[s]["start"]), segments[s]["speaker"], segments[s]["text"])
-                       for s in evidence)
+        key = markdown.source_key(lecture.id, item["kind"], item["text"], [(s, indexed[s]["text"]) for s in evidence])
+        quotes = tuple(Quote(s, timestamp(indexed[s]["start"]), markdown.quote_speaker(indexed[s], names),
+                             markdown.correct_names(indexed[s]["text"], corrections)) for s in evidence)
+        summary = markdown.corrected_prose(item["text"], names, corrections)
         entries.append(Announcement(lecture.id, meta["title"], meta["created"][:10], meta["course"],
-                                    item["kind"], item["text"], quotes))
+                                    item["kind"], summary, quotes, key))
     return entries
 
 
@@ -204,7 +215,9 @@ def _export_entries(page, header):
                 break
             quotes.append(Quote(m[2], clock, _unplain(speaker), _unplain(text)))
         if summary and len(quotes) == len(links):
-            yield Announcement(page.stem, title, day, course, kind, _unplain(summary), tuple(quotes))
+            marker = re.fullmatch(r"<!-- lecture-asides:source:([0-9a-f]{20}) -->", lines[i + 1]) if i + 1 < len(lines) else None
+            yield Announcement(page.stem, title, day, course, kind, _unplain(summary), tuple(quotes),
+                               marker[1] if marker else "")
 
 
 def announcements(library, course):
@@ -254,14 +267,19 @@ def comparisons(current, entries):
     return sorted(ranked, key=lambda pair: (pair[0], pair[1].day), reverse=True)
 
 
-def course_page(library, course):
+def _course_dirname(course):
     key = course_key(course)
     if not key:
         raise ValueError("Choose a course to review.")
     slug = re.sub(r"[^a-z0-9]+", "-", key).strip("-")[:54] or "course"
+    return f"{slug}-{_digest(key)[:10]}"
+
+
+def course_page(library, course):
+    directory = _course_dirname(course)
     library.initialize()
     root = subdir(subdir(library.vault, "Notes"), "Courses")
-    return subdir(root, f"{slug}-{_digest(key)[:10]}") / "What changed.md"
+    return subdir(root, directory) / "What changed.md"
 
 
 def _citations(entry):
@@ -283,6 +301,10 @@ def _end(section):
     return f"<!-- lecture-asides:{section}:end -->"
 
 
+class CustomCoursePage(ValueError):
+    """The page no longer contains all app-managed sections."""
+
+
 def _read_page(page, course):
     if page.is_symlink() or (page.exists() and not page.is_file()):
         raise ValueError(f"Expected a regular course page at {page}")
@@ -291,7 +313,7 @@ def _read_page(page, course):
             f"## {heading}\n\n{_end(key)}" for key, heading in _SECTIONS.items()) + "\n"
     content = page.read_text(encoding="utf-8")
     if any(content.count(_end(key)) != 1 for key in _SECTIONS):
-        raise ValueError(f"Course page has custom content or missing section markers. Keep a copy and move it aside to rebuild: {page}")
+        raise CustomCoursePage(f"Course page has custom content or missing section markers. Keep a copy and move it aside to rebuild: {page}")
     return content
 
 
@@ -326,6 +348,62 @@ def _save_page(page, content, updated):
         if page.is_symlink() or page.read_text(encoding="utf-8") != content:
             raise ValueError("The course page changed during review. Reopen it to include the latest edits.")
         atomic_write(page, updated.encode())
+
+
+_MANAGED_BLOCK = re.compile(
+    r"^(<!-- lecture-asides:(history|comparisons|confirmed):[0-9a-f]{20} -->\n)"
+    r"(.*?)(?=^<!-- lecture-asides:(?:history|comparisons|confirmed):(?:[0-9a-f]{20}|end) -->|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+_SOURCE_HEADING = re.compile(r"^\*\*[^\n]+\*\* · [0-9-]+ · \[\[Keynotes/[a-z0-9-]+\|Keynotes\]\]$", re.MULTILINE)
+
+
+def update_reviewed_sources(lecture, segments, analysis, previous, current):
+    """Refresh generated citations in an existing course page, including previously checked tasks."""
+    course = lecture.metadata.get("course", "")
+    if not course or not analysis:
+        return
+    existing = lecture.library.vault / "Notes" / "Courses" / _course_dirname(course) / "What changed.md"
+    if not existing.is_symlink() and not existing.exists():
+        return
+    page = course_page(lecture.library, course)
+    before = _reviewed_entries(lecture, segments, analysis, previous)
+    after = _reviewed_entries(lecture, segments, analysis, current)
+    indexed = {s["id"]: s for s in segments}
+    revisions = []
+    for old, new in zip(before, after):
+        originals = [old]
+        if not previous["names"]:
+            # Releases before speaker review quoted mixed blocks under the single label "Unknown".
+            originals.append(replace(old, quotes=tuple(replace(q, speaker=indexed[q.segment]["speaker"]) for q in old.quotes)))
+        for original in set(originals):
+            if original != new:
+                revisions.append((_source(original), _source(new), plain(original.summary), plain(new.summary)))
+
+    def revise(match):
+        marker, section, body = match.groups()
+        # A comparison's heading and the suggested task text describe its second source.
+        # Leave independent checklist wording, edited citations and surrounding notes intact.
+        headings = list(_SOURCE_HEADING.finditer(body))
+        for source, revised, summary, new_summary in revisions:
+            if source not in body:
+                continue
+            if len(headings) == 2 and body.startswith(source, headings[-1].start()):
+                if section == "comparisons" and body.startswith(f"### {summary}\n"):
+                    body = f"### {new_summary}\n" + body[len(f"### {summary}\n"):]
+                elif section == "confirmed":
+                    task = re.match(r"(- \[[ xX]\] )" + re.escape(summary) + r"(?= \*\*\()", body)
+                    if task:
+                        body = task[1] + new_summary + body[task.end():]
+            body = body.replace(source, revised, 1)
+        return marker + body
+
+    with lock(page.parent):
+        try:
+            content = _read_page(page, course)
+        except CustomCoursePage:
+            return
+        _save_page(page, content, _MANAGED_BLOCK.sub(revise, content))
 
 
 def review_course(library, course):

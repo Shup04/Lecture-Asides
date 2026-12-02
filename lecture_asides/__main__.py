@@ -7,9 +7,10 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from . import capture, jobs, markdown, markers
+from . import capture, jobs, markers
 from .library import Library, get_json, lock, put_json
 from .preferences import preferred_vault
+from .speaker_names import export_pages
 
 
 def parser():
@@ -183,10 +184,8 @@ def process(lecture, args):
         if args.action == "notes" and analysis is None:
             analysis = providers.extract_notes(segments)
             put_json(analysis_file, analysis)
-        print(lecture.export("Transcripts", markdown.transcript_markdown(lecture, segments, analysis)))
-        if args.action == "notes":
-            for folder, page in markdown.note_pages(lecture, segments, analysis).items():
-                print(lecture.export(folder, page))
+        for result in export_pages(lecture, segments, analysis, include_notes=args.action == "notes").values():
+            print(result)
     if args.action == "notes" and (course := lecture.metadata.get("course", "").strip()):
         from .courses import refresh_course
         try:

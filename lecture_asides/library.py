@@ -127,7 +127,7 @@ class Lecture:
 
     def _transcript_files(self):
         files = {name: self.state / name for name in
-                 ("transcript.json", "analysis.json", "speech-checkpoint.json", "alignment-checkpoint.json",
+                 ("transcript.json", "analysis.json", "speaker-names.json", "speech-checkpoint.json", "alignment-checkpoint.json",
                   "Transcripts.sha256", "Transcripts.generated.md")}
         files["transcript.md"] = subdir(self.library.vault, "Transcripts") / f"{self.id}.md"
         for path in (*files.values(), self._transcript_trash):

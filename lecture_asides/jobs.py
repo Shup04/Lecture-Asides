@@ -14,7 +14,8 @@ import tempfile
 import threading
 import time
 
-from . import capture, markdown, providers
+from . import capture, providers
+from .speaker_names import export_pages
 from .library import Library, get_json, lock, put_json, subdir
 
 
@@ -233,8 +234,7 @@ def _run_stage(db, lecture, phase, source):
 
 def _export(lecture, segments):
     analysis = lecture.state / "analysis.json"
-    lecture.export("Transcripts", markdown.transcript_markdown(
-        lecture, segments, get_json(analysis) if analysis.is_file() else None))
+    export_pages(lecture, segments, get_json(analysis) if analysis.is_file() else None)
 
 
 def _complete(db, identifier):
