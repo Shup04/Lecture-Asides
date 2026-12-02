@@ -148,16 +148,32 @@ class NotesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source"):
             self.extract(result)
 
-    def test_speaker_roles_require_own_utterances(self):
+    def test_unsupported_roles_do_not_block_notes_or_other_speakers(self):
         for role, segments in [
             ({"speaker": "Speaker 1", "role": "instructor", "evidence": ["s0002"]}, SOURCE),
             ({"speaker": "Unknown", "role": "student", "evidence": ["s0001"]},
              [dict(SOURCE[0], speaker="Unknown"), SOURCE[1]]),
+            ({"speaker": "Speaker 1", "role": "student", "evidence": ["s9999"]}, SOURCE),
+            ({"speaker": "Speaker 1", "role": "student", "evidence": []}, SOURCE),
+            ({"speaker": "Professor", "role": "instructor", "evidence": ["s0002"]}, SOURCE),
         ]:
             with self.subTest(role=role):
-                result = dict(analysis(), roles=[role])
-                with self.assertRaisesRegex(ValueError, "attribution"):
-                    self.extract(result, segments)
+                result = analysis()
+                result["roles"].append(role)
+                self.assertEqual(self.extract(result, segments), analysis())
+                self.client.responses.create.assert_called_once()
+
+    def test_conflicting_roles_are_omitted_and_repeated_roles_merge_evidence(self):
+        segments = [*SOURCE, dict(SOURCE[0], id="s0003")]
+        result = analysis()
+        result["roles"].extend([
+            {"speaker": "Speaker 1", "role": "student", "evidence": ["s0001"]},
+            {"speaker": "Speaker 2", "role": "student", "evidence": ["s0002"]},
+            {"speaker": "Speaker 1", "role": "student", "evidence": ["s0001", "s0003"]},
+        ])
+        self.assertEqual(self.extract(result, segments)["roles"], [
+            {"speaker": "Speaker 1", "role": "student", "evidence": ["s0001", "s0003"]},
+        ])
 
     def test_sdk_error_does_not_print_request_data(self):
         client = Mock()

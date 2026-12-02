@@ -1,12 +1,15 @@
 import contextlib
+from functools import partial
 from io import StringIO
+import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lecture_asides.__main__ import main
-from lecture_asides.library import Library, lock
+from lecture_asides.library import Library, get_json, lock, put_json
+from lecture_asides.providers import extract_notes
 
 
 class LectureWorkflowTest(unittest.TestCase):
@@ -59,6 +62,23 @@ class LectureWorkflowTest(unittest.TestCase):
             self.assertEqual(self.cli("record", "start", "--title", "Second capture"), 1)
             start.assert_not_called()
         self.assertEqual(len(Library(self.vault).lectures()), 1)
+
+    def test_notes_from_unknown_speakers_are_exported_and_cached(self):
+        lecture = self.lecture
+        segments = [dict(segment, speaker="Unknown") for segment in self.segments]
+        put_json(lecture.state / "transcript.json", segments)
+        client = Mock()
+        client.responses.create.return_value = Mock(status="completed", output_text=json.dumps(self.analysis))
+        with patch("lecture_asides.providers.extract_notes", partial(extract_notes, client=client)):
+            self.assertEqual(self.cli("notes", lecture.id), 0)
+            self.assertEqual(self.cli("notes", lecture.id), 0)
+        client.responses.create.assert_called_once()
+        self.assertEqual(get_json(lecture.state / "transcript.json"), segments)
+        self.assertEqual(get_json(lecture.state / "analysis.json")["roles"], [])
+        page = f"{lecture.id}.md"
+        self.assertNotIn("Possible speaker roles", (self.vault / "Transcripts" / page).read_text())
+        self.assertIn("This section submits Monday.", (self.vault / "Notes" / page).read_text())
+        self.assertIn("#^s0002|00:28", (self.vault / "Keynotes" / page).read_text())
 
     def test_transcript_trash_keeps_recording_notes_and_exact_edited_exports(self):
         lecture = self.lecture

@@ -154,8 +154,9 @@ When context only exists on the board, flag what to check. Cite earlier and late
 when a correction changes the meaning. Use an empty keynotes list if nothing qualifies.
 Use plain text and attach the source segment IDs for EVERY point; the app supplies replay
 timestamps and exact transcript wording. Infer a tentative instructor or student role
-only when their own words support it. Cite that speaker's own segments. Unknown can
-refer to different people; omit roles for Unknown. Never guess personal identities.
+only when their own words support it. Copy the speaker label exactly and cite only
+that speaker's segments. Assign at most one role per speaker. Leave roles empty if
+the speakers are unknown or the evidence is inconclusive. Never guess personal identities.
 """
 
 
@@ -179,8 +180,28 @@ NOTES_SCHEMA = _object(
 )
 
 
+def _supported_roles(roles, sources):
+    """Keep optional roles only when the speaker and cited turns agree."""
+    by_speaker = {}
+    for item in roles:
+        speaker, role, evidence = item["speaker"], item["role"], item["evidence"]
+        if speaker == "Unknown" or role not in ROLES or not evidence:
+            continue
+        if any(sources.get(segment_id) != speaker for segment_id in evidence):
+            continue
+        proposed = by_speaker.setdefault(speaker, {})
+        proposed.setdefault(role, []).extend(evidence)
+
+    supported = []
+    for speaker, proposed in by_speaker.items():
+        if len(proposed) == 1:
+            role, evidence = next(iter(proposed.items()))
+            supported.append({"speaker": speaker, "role": role, "evidence": list(dict.fromkeys(evidence))})
+    return supported
+
+
 def _validate_notes(result, segments):
-    """Enforce semantic constraints beyond the API's strict response schema."""
+    """Validate note citations and return the analysis with supported speaker roles."""
     sources = {s["id"]: s["speaker"] for s in segments}
     def check_evidence(item):
         ids = item["evidence"]
@@ -198,14 +219,7 @@ def _validate_notes(result, segments):
         check_evidence(item)
         if not item["text"].strip() or item["kind"] not in KINDS:
             raise ValueError("Invalid keynote in note analysis.")
-    assigned = set()
-    for role in result["roles"]:
-        speaker = role["speaker"]
-        check_evidence(role)
-        if (speaker == "Unknown" or speaker in assigned or role["role"] not in ROLES
-                or any(sources[i] != speaker for i in role["evidence"])):
-            raise ValueError("Speaker role has contradictory or unsupported attribution.")
-        assigned.add(speaker)
+    return {**result, "roles": _supported_roles(result["roles"], sources)}
 
 
 def extract_notes(segments: list[dict], *, client=None, model=None) -> dict:
@@ -235,6 +249,4 @@ def extract_notes(segments: list[dict], *, client=None, model=None) -> dict:
         raise RuntimeError(f"OpenAI note request failed ({detail}). The transcript can be reused.") from None
     if response.status != "completed" or not response.output_text:
         raise ValueError("OpenAI returned incomplete notes or declined the request.")
-    result = json.loads(response.output_text)
-    _validate_notes(result, segments)
-    return result
+    return _validate_notes(json.loads(response.output_text), segments)

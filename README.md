@@ -84,7 +84,7 @@ This is the paid API step. It uses `gpt-5.4-mini` by default. Set `LECTURE_ASIDE
 
 | Vault directory | What you get |
 | --- | --- |
-| `Transcripts/` | Full timestamped speaker turns and an embedded audio player. After analysis, any tentative instructor/student roles have evidence links. |
+| `Transcripts/` | Full timestamped speaker turns and an embedded audio player. A suggested instructor or student role links to that speaker’s own words. If a role is unclear, the app omits it and still saves the cited notes and keynotes. |
 | `Notes/` | Detailed topic notes with transcript links for each point. |
 | `Keynotes/` | Consequential remarks such as exam scope, assignment exceptions, corrected deadlines, or moments to check against a slide. |
 | `Recordings/` | The local audio for playback and reprocessing. |
