@@ -1,5 +1,6 @@
 """Exercise document-only lecture materials through the native desktop window."""
 
+import gc
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,8 @@ from lecture_asides.gui import App
 class MaterialsWindowTests(unittest.TestCase):
     def setUp(self):
         from test_materials import draw_pdf
+        # Dispose retired test windows on Tk's owning thread before an image worker starts.
+        gc.collect()
 
         root_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.source = root_dir / "Thermistor curves.pdf"

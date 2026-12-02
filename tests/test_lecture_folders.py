@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+import gc
 from io import StringIO
 import os
 from pathlib import Path
@@ -120,6 +121,7 @@ class FolderTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("LECTURE_ASIDES_GUI_TESTS") == "1", "requires isolated desktop")
     def test_create_folder_then_lecture_from_window_and_open_materials(self):
         from lecture_asides.gui import App
+        gc.collect()
         root = tk.Tk()
         app = App(root, self.library.vault)
         self.addCleanup(app.close)
