@@ -1,0 +1,170 @@
+"""Review two announcements and explicitly accept a scoped task into a course page."""
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from . import courses
+
+
+def show_changes(app):
+    from .gui import BG, BORDER, MUTED, SIDE, SURFACE, TEXT, button, label
+
+    window_name = "course_review"
+    for child in app.root.winfo_children():
+        if child.winfo_name() == window_name:
+            child.destroy()
+    library = app.desktop.library
+    try:
+        names = courses.course_names(library)
+    except (OSError, ValueError) as exc:
+        messagebox.showerror("Course changes", str(exc), parent=app.root)
+        return
+    window = tk.Toplevel(app.root, name=window_name, bg=BG)
+    window.title("What changed? · Lecture Asides")
+    window.transient(app.root)
+    window.geometry(f"{min(800, window.winfo_screenwidth()-48)}x{min(680, window.winfo_screenheight()-72)}")
+    window.minsize(460, 390)
+    window.bind("<Escape>", lambda _event: window.destroy())
+    frame = tk.Frame(window, bg=BG, padx=16, pady=12)
+    frame.pack(fill="both", expand=True)
+    frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(5, weight=1)
+    header = tk.Frame(frame, bg=BG)
+    header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+    label(header, "What changed?", 16, bold=True).pack(side="left")
+    if not names:
+        label(frame, "Assign a course to a lecture, then generate notes to review its announcements.",
+              11, MUTED).grid(row=1, column=0, sticky="w")
+        return window
+
+    page = None
+    entries = []
+    others = []
+
+    def open_page():
+        if page:
+            app.open_obsidian_page(page)
+
+    open_button = button(header, "Open in Obsidian", open_page)
+    open_button.pack(side="right")
+    form = tk.Frame(frame, bg=BG)
+    form.grid(row=1, column=0, sticky="ew")
+    form.columnconfigure(1, weight=1)
+
+    def selector(row, text):
+        label(form, text, 10, bold=True).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=3)
+        box = ttk.Combobox(form, state="readonly")
+        box.grid(row=row, column=1, sticky="ew", pady=3)
+        return box
+
+    course_box = selector(0, "Course")
+    effective_box = selector(1, "Statement to review")
+    previous_box = selector(2, "Compare with")
+    course_box.configure(values=names)
+    status = tk.StringVar(window)
+    hint = label(frame, "", 10, MUTED)
+    hint.configure(textvariable=status, wraplength=540)
+    hint.grid(row=4, column=0, sticky="w", pady=(7, 3))
+    quotes = tk.Frame(frame, bg=SURFACE)
+    quotes.grid(row=5, column=0, sticky="nsew", pady=4)
+    details = tk.Text(quotes, wrap="word", height=6, bg=SURFACE, fg=TEXT, padx=10, pady=8,
+                      font=("TkDefaultFont", 11), relief="flat", highlightthickness=0, cursor="arrow")
+    scrollbar = tk.Scrollbar(quotes, command=details.yview)
+    scrollbar.pack(side="right", fill="y")
+    details.configure(yscrollcommand=scrollbar.set)
+    details.pack(side="left", fill="both", expand=True)
+    details.tag_configure("source", font=("TkDefaultFont", 11, "bold"), spacing1=6)
+    details.tag_configure("speaker", foreground=MUTED)
+    bottom = tk.Frame(frame, bg=BG)
+    bottom.grid(row=6, column=0, sticky="ew", pady=(7, 0))
+    bottom.columnconfigure(1, weight=1)
+
+    def field(row, text):
+        label(bottom, text, 10, bold=True).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=3)
+        entry = tk.Entry(bottom, bg=SIDE, fg=TEXT, insertbackground=TEXT, highlightbackground=BORDER,
+                         relief="flat", highlightthickness=1)
+        entry.grid(row=row, column=1, sticky="ew", ipady=3)
+        return entry
+
+    scope = field(0, "Applies to (section)")
+    action = field(1, "Task to keep")
+
+    def confirm():
+        current, old = effective_box.current(), previous_box.current()
+        if current < 0 or old < 0:
+            return
+        try:
+            courses.confirm_change(library, course_box.get(), others[old].key, entries[current].key,
+                                   scope.get(), action.get())
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Confirm change", str(exc), parent=window)
+            return
+        status.set("Confirmed task saved on this course’s What changed? page.")
+
+    confirm_button = button(bottom, "Confirm for my section and add task", confirm, primary=True)
+    confirm_button.grid(row=2, column=0, columnspan=2, sticky="e", pady=(6, 0))
+
+    def display(_event=None):
+        current, old = effective_box.current(), previous_box.current()
+        details.configure(state="normal")
+        details.delete("1.0", "end")
+        selected = []
+        if old >= 0:
+            selected.append(("Compared statement", others[old]))
+        if current >= 0:
+            selected.append(("Statement to review", entries[current]))
+        for title, item in selected:
+            details.insert("end", f"{title} · {item.title} · {item.day}\n", "source")
+            details.insert("end", item.summary + "\n")
+            for quote in item.quotes:
+                details.insert("end", f"{quote.time} · {quote.speaker}  ", "speaker")
+                details.insert("end", quote.text + "\n")
+            details.insert("end", "\n")
+        details.configure(state="disabled")
+        details.yview_moveto(0)
+        confirm_button.configure(state="normal" if old >= 0 and current >= 0 else "disabled")
+        if current < 0:
+            status.set("Generate keynotes for this course to see its cited announcements.")
+        elif old < 0:
+            status.set("A comparison needs announcements from two different lectures in this course.")
+        else:
+            status.set("Check both quotes and which section they apply to before confirming.")
+
+    def choose_statement(_event=None):
+        nonlocal others
+        current = effective_box.current()
+        others = [other for _, other in courses.comparisons(entries[current], entries)] if current >= 0 else []
+        previous_box.configure(values=[item.label for item in others])
+        previous_box.set("")
+        if others:
+            previous_box.current(0)
+        action.delete(0, "end")
+        if current >= 0:
+            action.insert(0, entries[current].summary)
+        display()
+
+    def choose_course(_event=None):
+        nonlocal entries, page
+        course = course_box.get()
+        entries, page = [], None
+        try:
+            entries = list(reversed(courses.announcements(library, course)))
+            page = courses.refresh_course(library, course)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Course changes", str(exc), parent=window)
+        open_button.configure(state="normal" if page else "disabled")
+        effective_box.configure(values=[item.label for item in entries])
+        effective_box.set("")
+        if entries:
+            effective_box.current(0)
+        scope.delete(0, "end")
+        choose_statement()
+
+    course_box.bind("<<ComboboxSelected>>", choose_course)
+    effective_box.bind("<<ComboboxSelected>>", choose_statement)
+    previous_box.bind("<<ComboboxSelected>>", display)
+    row = getattr(app, "row", None)
+    selected = courses.course_key(row.course) if row and row.course else ""
+    course_box.current(next((i for i, name in enumerate(names) if courses.course_key(name) == selected), 0))
+    choose_course()
+    return window
