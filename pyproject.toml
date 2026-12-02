@@ -16,10 +16,10 @@ notes = ["openai>=2,<4"]
 lecture-asides = "lecture_asides.__main__:main"
 
 [project.gui-scripts]
-lecture-asides-desktop = "lecture_asides.gui:main"
+lecture-asides-desktop = "lecture_asides.web_window:main"
 
 [tool.setuptools]
 packages = ["lecture_asides"]
 
 [tool.setuptools.package-data]
-lecture_asides = ["data/*.json", "data/*.mp3", "data/*.pdf"]
+lecture_asides = ["data/*.json", "data/*.mp3", "data/*.pdf", "web_assets/*", "web_assets/**/*"]

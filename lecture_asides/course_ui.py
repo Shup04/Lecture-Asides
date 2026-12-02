@@ -3,11 +3,12 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .theme import palette
 from . import courses
 
 
 def show_changes(app):
-    from .gui import ACCENT, BG, BORDER, MUTED, SIDE, SURFACE, TEXT, button, label
+    from .gui import button, label
     from .reader import seconds
 
     window_name = "course_review"
@@ -20,22 +21,22 @@ def show_changes(app):
     except (OSError, ValueError) as exc:
         messagebox.showerror("Course changes", str(exc), parent=app.root)
         return
-    window = tk.Toplevel(app.root, name=window_name, bg=BG)
+    window = tk.Toplevel(app.root, name=window_name, bg=palette.paper)
     window.title("What changed? · Lecture Asides")
     window.transient(app.root)
     window.geometry(f"{min(800, window.winfo_screenwidth()-48)}x{min(680, window.winfo_screenheight()-72)}")
     window.minsize(460, 390)
     window.bind("<Escape>", lambda _event: window.destroy())
-    frame = tk.Frame(window, bg=BG, padx=16, pady=12)
+    frame = tk.Frame(window, bg=palette.paper, padx=16, pady=12)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(3, weight=1)
-    header = tk.Frame(frame, bg=BG)
+    header = tk.Frame(frame, bg=palette.paper)
     header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
     label(header, "What changed?", 16, bold=True).pack(side="left")
     if not names:
         label(frame, "Assign a course to a lecture, then generate notes to review its announcements.",
-              11, MUTED).grid(row=1, column=0, sticky="w")
+              11, palette.muted).grid(row=1, column=0, sticky="w")
         return window
 
     page = None
@@ -48,7 +49,7 @@ def show_changes(app):
 
     open_button = button(header, "Open in Obsidian", open_page)
     open_button.pack(side="right")
-    form = tk.Frame(frame, bg=BG)
+    form = tk.Frame(frame, bg=palette.paper)
     form.grid(row=1, column=0, sticky="ew")
     form.columnconfigure(1, weight=1)
 
@@ -63,29 +64,29 @@ def show_changes(app):
     previous_box = selector(2, "Compare with")
     course_box.configure(values=names)
     status = tk.StringVar(window)
-    hint = label(frame, "", 10, MUTED)
+    hint = label(frame, "", 10, palette.muted)
     hint.configure(textvariable=status, wraplength=540)
     hint.grid(row=2, column=0, sticky="w", pady=(7, 3))
-    quotes = tk.Frame(frame, bg=SURFACE)
+    quotes = tk.Frame(frame, bg=palette.surface)
     quotes.grid(row=3, column=0, sticky="nsew", pady=4)
-    details = tk.Text(quotes, wrap="word", height=6, bg=SURFACE, fg=TEXT, padx=10, pady=8,
+    details = tk.Text(quotes, wrap="word", height=6, bg=palette.surface, fg=palette.ink, padx=10, pady=8,
                       font=("TkDefaultFont", 11), relief="flat", highlightthickness=0, cursor="arrow")
     scrollbar = tk.Scrollbar(quotes, command=details.yview)
     scrollbar.pack(side="right", fill="y")
     details.configure(yscrollcommand=scrollbar.set)
     details.pack(side="left", fill="both", expand=True)
     details.tag_configure("source", font=("TkDefaultFont", 11, "bold"), spacing1=6)
-    details.tag_configure("speaker", foreground=MUTED)
-    details.tag_configure("timestamp", foreground=ACCENT, underline=True)
+    details.tag_configure("speaker", foreground=palette.muted)
+    details.tag_configure("timestamp", foreground=palette.accent, underline=True)
     details.tag_bind("timestamp", "<Enter>", lambda _event: details.configure(cursor="hand2"))
     details.tag_bind("timestamp", "<Leave>", lambda _event: details.configure(cursor="arrow"))
-    bottom = tk.Frame(frame, bg=BG)
+    bottom = tk.Frame(frame, bg=palette.paper)
     bottom.grid(row=4, column=0, sticky="ew", pady=(7, 0))
     bottom.columnconfigure(1, weight=1)
 
     def field(row, text):
         label(bottom, text, 10, bold=True).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=3)
-        entry = tk.Entry(bottom, bg=SIDE, fg=TEXT, insertbackground=TEXT, highlightbackground=BORDER,
+        entry = tk.Entry(bottom, bg=palette.rail, fg=palette.ink, insertbackground=palette.ink, highlightbackground=palette.line,
                          relief="flat", highlightthickness=1)
         entry.grid(row=row, column=1, sticky="ew", ipady=3)
         return entry

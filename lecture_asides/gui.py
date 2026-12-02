@@ -26,8 +26,7 @@ from .preferences import preference_file, preferred_vault
 from .providers import PROGRESS_STAGES
 from .reader import Reader
 from .setup_ui import show_setup
-from .theme import (ACCENT, BG, BORDER, INK, MUTED, SELECT, SIDE, SURFACE, TEXT,
-                    configure as configure_theme, mono_font, reading_font, ui_font)
+from .theme import configure as configure_theme, mono_font, palette, reading_font, ui_font
 
 
 TABS = {"Keynotes": "Keynotes", "Notes": "Full notes", "Remarks": "Remarks", "Transcripts": "Transcript"}
@@ -39,16 +38,16 @@ def can_attach_audio(row):
 
 
 def button(parent, text, command, *, primary=False, flat=False):
-    bg = ACCENT if primary else parent.cget("bg") if flat else SURFACE
+    bg = palette.accent if primary else parent.cget("bg") if flat else palette.surface
     return tk.Button(parent, text=text, command=command, font=ui_font(10, bold=primary),
-                     bg=bg, fg=INK if primary else TEXT, activebackground=TEXT if primary else SELECT,
-                     activeforeground=INK if primary else TEXT, disabledforeground=MUTED,
+                     bg=bg, fg=palette.accentInk if primary else palette.ink, activebackground=palette.ink if primary else palette.soft,
+                     activeforeground=palette.accentInk if primary else palette.on_selection, disabledforeground=palette.muted,
                      relief="flat", borderwidth=0, highlightthickness=1, highlightbackground=bg,
-                     highlightcolor=ACCENT, cursor="hand2", padx=9, pady=5)
+                     highlightcolor=palette.accent, cursor="hand2", padx=9, pady=5)
 
 
-def label(parent, text, size=10, color=TEXT, bold=False):
-    return tk.Label(parent, text=text, bg=parent.cget("bg"), fg=color, anchor="w", justify="left",
+def label(parent, text, size=10, color=None, bold=False):
+    return tk.Label(parent, text=text, bg=parent.cget("bg"), fg=color or palette.ink, anchor="w", justify="left",
                     font=ui_font(size, bold))
 
 
@@ -61,17 +60,17 @@ def page_title(parent, text):
 
 class TranscriptionPanel(tk.Frame):
     def __init__(self, parent, cancel):
-        super().__init__(parent, bg=SURFACE, padx=20, pady=10)
+        super().__init__(parent, bg=palette.surface, padx=20, pady=10)
         self.columnconfigure(0, weight=1)
         self.heading = label(self, "", 11, bold=True)
         self.heading.grid(row=0, column=0, sticky="w")
-        self.phase = label(self, "", 10, ACCENT)
+        self.phase = label(self, "", 10, palette.accent)
         self.phase.grid(row=0, column=1, sticky="e")
         self.cancel_button = button(self, "Cancel transcription", cancel)
         self.cancel_button.grid(row=0, column=2, rowspan=2, padx=(14, 0))
         self.bar = ttk.Progressbar(self, maximum=100)
         self.bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 3))
-        self.detail = label(self, "", 9, MUTED)
+        self.detail = label(self, "", 9, palette.muted)
         self.detail.grid(row=2, column=0, columnspan=2, sticky="w")
         self.identifier = None
 
@@ -125,6 +124,8 @@ class App:
         self.last_media_directory = None
         self.selected = None
         self.tab = "Keynotes"
+        self.prefer_remarks = False
+        self.focus_sequence = 0
         self.jobs = {}
         self.background = {}
         self.next_queue_poll = 0
@@ -138,7 +139,7 @@ class App:
         root.title("Lecture Asides")
         root.geometry(f"{min(1020, root.winfo_screenwidth()-60)}x{min(670, root.winfo_screenheight()-90)}")
         root.minsize(690, 440)
-        root.configure(bg=BG)
+        root.configure(bg=palette.paper)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._layout()
         self.refresh()
@@ -147,34 +148,34 @@ class App:
 
     def _layout(self):
         root = self.root
-        footer = tk.Frame(root, bg=BG, padx=12, pady=3)
+        footer = tk.Frame(root, bg=palette.paper, padx=12, pady=3)
         footer.pack(side="bottom", fill="x")
-        self.status = label(footer, "", 9, MUTED)
+        self.status = label(footer, "", 9, palette.muted)
         self.status.pack(side="left", fill="x", expand=True)
-        self.vault_name = label(footer, "", 9, MUTED)
+        self.vault_name = label(footer, "", 9, palette.muted)
         self.vault_name.pack(side="right")
-        tk.Frame(root, bg=BORDER, height=1).pack(side="bottom", fill="x")
+        tk.Frame(root, bg=palette.line, height=1).pack(side="bottom", fill="x")
 
         self.progress_panel = TranscriptionPanel(root, self.cancel_transcription)
-        self.body = body = tk.Frame(root, bg=BG)
+        self.body = body = tk.Frame(root, bg=palette.paper)
         body.pack(fill="both", expand=True)
-        self.sidebar = side = tk.Frame(body, bg=SIDE, width=248)
+        self.sidebar = side = tk.Frame(body, bg=palette.rail, width=248)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
-        tk.Frame(body, bg=BORDER, width=1).pack(side="left", fill="y")
+        tk.Frame(body, bg=palette.line, width=1).pack(side="left", fill="y")
 
         wordmark = label(side, "Lecture Asides")
         wordmark.configure(font=reading_font(18), padx=0)
         wordmark.pack(anchor="w", padx=16, pady=(17, 10))
-        capture = tk.Frame(side, bg=SIDE)
+        capture = tk.Frame(side, bg=palette.rail)
         capture.pack(fill="x", padx=12, pady=(0, 16))
         self.record_btn = button(capture, "Record lecture", self.record, primary=True)
         self.record_btn.pack(side="left")
         self.import_btn = button(capture, "Import file", self.import_file, flat=True)
         self.import_btn.pack(side="left", padx=(4, 0))
-        tk.Frame(side, bg=BORDER, height=1).pack(fill="x")
+        tk.Frame(side, bg=palette.line, height=1).pack(fill="x")
 
-        library_header = tk.Frame(side, bg=SIDE)
+        library_header = tk.Frame(side, bg=palette.rail)
         library_header.pack(fill="x", padx=8, pady=(12, 4))
         self.library_btn = button(library_header, "Library ▾", self.folder_menu, flat=True)
         self.library_btn.configure(font=ui_font(11, bold=True), padx=5)
@@ -184,15 +185,15 @@ class App:
         self.folder_box.pack(fill="x", padx=12, pady=(0, 8))
         self.folder_box.bind("<<ComboboxSelected>>", self.filter_changed)
 
-        tools = tk.Frame(side, bg=SIDE, padx=8, pady=8)
+        tools = tk.Frame(side, bg=palette.rail, padx=8, pady=8)
         tools.pack(side="bottom", fill="x")
         button(tools, "Transcription queue", self.show_queue, flat=True).pack(anchor="w")
         button(tools, "Course changes", self.show_course_changes, flat=True).pack(anchor="w")
-        tk.Frame(tools, bg=BORDER, height=1).pack(fill="x", padx=4, pady=6)
+        tk.Frame(tools, bg=palette.line, height=1).pack(fill="x", padx=4, pady=6)
         self.vault_btn = button(tools, "Vault options ▾", self.vault_menu, flat=True)
         self.vault_btn.pack(side="left")
         button(tools, "Setup", lambda: show_setup(self), flat=True).pack(side="right")
-        library_rows = tk.Frame(side, bg=SIDE)
+        library_rows = tk.Frame(side, bg=palette.rail)
         library_rows.pack(padx=8, fill="both", expand=True)
         library_rows.rowconfigure(0, weight=1)
         library_rows.columnconfigure(0, weight=1)
@@ -213,7 +214,7 @@ class App:
         self.library_list.configure(yscrollcommand=scroll_library)
         self.library_list.bind("<<TreeviewSelect>>", self.on_select)
 
-        self.main = tk.Frame(body, bg=BG, padx=28, pady=16)
+        self.main = tk.Frame(body, bg=palette.paper, padx=28, pady=16)
         self.main.pack(fill="both", expand=True)
         root.bind("<Configure>", self.resize)
         self.root.bind("<Control-o>", lambda e: self.import_file())
@@ -260,9 +261,14 @@ class App:
             # A queued lecture may have finished since the list was last drawn.
             self.refresh(selection[0])
 
+    def study_tab(self, identifier):
+        if self.prefer_remarks and self.desktop.page_path(identifier, "Remarks").is_file():
+            return "Remarks"
+        return "Keynotes"
+
     def select(self, row):
         if row is None or self.selected != row.id:
-            self.tab = "Keynotes" if row and row.has_notes else "Transcripts"
+            self.tab = self.study_tab(row.id) if row and row.has_notes else "Transcripts"
         self.selected = row.id if row else None
         self.row = row
         audio = self.desktop.library.open(row.id).media / "audio.mp3" if row else None
@@ -273,6 +279,8 @@ class App:
         for child in self.main.winfo_children():
             child.destroy()
         self.reader = None
+        self.current_page = None
+        self.focused_segment = None
         self.sample_btn = None
         self.play_btn = None
         self.transcript_action = None
@@ -287,14 +295,14 @@ class App:
         first = self.folder_filter is None
         text = "Your first lecture" if first else "This folder is empty"
         page_title(self.main, text).pack(fill="x", pady=(24, 8))
-        desc = label(self.main, "Create a lecture to keep its recording, slides, and notes together.", 12, MUTED)
+        desc = label(self.main, "Create a lecture to keep its recording, slides, and notes together.", 12, palette.muted)
         desc.configure(wraplength=370)
         desc.pack(anchor="w", pady=(0, 16))
         button(self.main, "New lecture…", self.new_lecture, primary=True).pack(anchor="w")
         if first:
-            tk.Frame(self.main, bg=BORDER, height=1).pack(fill="x", pady=(28, 14))
+            tk.Frame(self.main, bg=palette.line, height=1).pack(fill="x", pady=(28, 14))
             label(self.main, "Pendulum lab · 31 seconds", 12, bold=True).pack(anchor="w")
-            desc = label(self.main, "A student asks if the report is due Friday. Open Remarks to hear the instructor’s answer.", 11, MUTED)
+            desc = label(self.main, "A student asks if the report is due Friday. Open Remarks to hear the instructor’s answer.", 11, palette.muted)
             desc.configure(wraplength=390)
             desc.pack(anchor="w", pady=(4, 8))
             self.sample_btn = button(self.main, "Open sample lecture", self.sample)
@@ -305,14 +313,14 @@ class App:
             lecture_date = date.fromisoformat(row.date).strftime("%b %d, %Y").replace(" 0", " ")
         except ValueError:
             lecture_date = row.date
-        meta = label(self.main, "   ·   ".join(filter(None, (row.course, lecture_date))), 10, MUTED)
+        meta = label(self.main, "   ·   ".join(filter(None, (row.course, lecture_date))), 10, palette.muted)
         meta.pack(fill="x", pady=(4, 0))
         meta.bind("<Configure>", lambda event: meta.configure(wraplength=max(100, event.width - 4)))
         page_title(self.main, row.title).pack(fill="x", pady=(1, 9))
 
-        toolbar = tk.Frame(self.main, bg=BG)
+        toolbar = tk.Frame(self.main, bg=palette.paper)
         toolbar.pack(fill="x", pady=(0, 8))
-        actions = tk.Frame(toolbar, bg=BG)
+        actions = tk.Frame(toolbar, bg=palette.paper)
         actions.grid(row=0, column=0, sticky="w")
         toolbar.columnconfigure(0, weight=1)
         if not can_attach_audio(row):
@@ -334,9 +342,9 @@ class App:
             for item in items[:3]:
                 label(self.main, f"{item.title} · {item.pages} pages", 11).pack(anchor="w")
             if len(items) > 3:
-                label(self.main, f"{len(items) - 3} more in Materials", 10, MUTED).pack(anchor="w")
+                label(self.main, f"{len(items) - 3} more in Materials", 10, palette.muted).pack(anchor="w")
             if not items:
-                label(self.main, "Add a slide deck or a chapter to read alongside your notes.", 11, MUTED).pack(anchor="w")
+                label(self.main, "Add a slide deck or a chapter to read alongside your notes.", 11, palette.muted).pack(anchor="w")
             button(self.main, "Review materials…" if items else "Add slides or textbook…",
                    self.show_materials, primary=True).pack(anchor="w", pady=8)
             path = items[0].pdf if len(items) == 1 else None
@@ -350,19 +358,19 @@ class App:
             self._audio_bar()
         if row.status in ("recording", "interrupted"):
             phrase = "Recording from the microphone" if row.status == "recording" else "Interrupted recording"
-            label(self.main, phrase, 12, ACCENT, True).pack(anchor="w", pady=8)
+            label(self.main, phrase, 12, palette.accent, True).pack(anchor="w", pady=8)
             if row.status == "interrupted":
                 button(self.main, "Recover recording", lambda: self.stop_record(row.id)).pack(anchor="w")
             else:
                 button(self.main, "Mark moment", lambda: self.mark_recording(row.id)).pack(anchor="w")
         self.obsidian_button = button(toolbar, "Open in Obsidian", self.obsidian, flat=True)
         self._place_obsidian_action(toolbar, actions)
-        tabs = tk.Frame(self.main, bg=BG)
+        tabs = tk.Frame(self.main, bg=palette.paper)
         tabs.pack(fill="x")
         self.tab_lines = {}
         tab_keys = tuple(TABS)
         for index, (folder, name) in enumerate(TABS.items()):
-            item = tk.Frame(tabs, bg=BG)
+            item = tk.Frame(tabs, bg=palette.paper)
             item.pack(side="left", padx=(0, 8))
             tab = button(item, name, lambda f=folder: self.open_tab(f), flat=True)
             tab.configure(padx=4)
@@ -370,11 +378,11 @@ class App:
             tab.bind("<Right>", lambda _, f=tab_keys[(index + 1) % len(tab_keys)]: self.focus_tab(f))
             tab.pack()
             self.tabs[folder] = tab
-            line = tk.Frame(item, bg=BG, height=2)
+            line = tk.Frame(item, bg=palette.paper, height=2)
             line.pack(fill="x")
             self.tab_lines[folder] = line
-        tk.Frame(self.main, bg=BORDER, height=1).pack(fill="x")
-        self.content = tk.Frame(self.main, bg=BG)
+        tk.Frame(self.main, bg=palette.line, height=1).pack(fill="x")
+        self.content = tk.Frame(self.main, bg=palette.paper)
         self.content.pack(fill="both", expand=True)
         self.open_tab(self.tab)
 
@@ -391,7 +399,7 @@ class App:
         toolbar.bind("<Configure>", fit)
 
     def _audio_bar(self):
-        bar = tk.Frame(self.main, bg=SIDE, padx=8, pady=3)
+        bar = tk.Frame(self.main, bg=palette.rail, padx=8, pady=3)
         bar.pack(side="bottom", fill="x", pady=(8, 0))
         self.play_btn = button(bar, "▶  Play", self.toggle_play, flat=True)
         self.play_btn.configure(width=7, anchor="w")
@@ -402,7 +410,7 @@ class App:
         self.slider.bind("<ButtonPress-1>", lambda _e: setattr(self, "seeking", True))
         self.slider.bind("<ButtonRelease-1>", self.release_seek)
         self.slider.bind("<KeyRelease>", self.release_seek)
-        self.counter = label(bar, "", 9, MUTED)
+        self.counter = label(bar, "", 9, palette.muted)
         self.counter.configure(font=mono_font(9))
         self.counter.pack(side="right")
         self.update_player()
@@ -414,9 +422,10 @@ class App:
 
     def open_tab(self, folder):
         self.tab = folder
+        self.focused_segment = None
         for key, tab in self.tabs.items():
-            tab.configure(fg=TEXT if key == folder else MUTED)
-            self.tab_lines[key].configure(bg=ACCENT if key == folder else BG)
+            tab.configure(fg=palette.ink if key == folder else palette.muted)
+            self.tab_lines[key].configure(bg=palette.accent if key == folder else palette.paper)
         for child in self.content.winfo_children():
             child.destroy()
         self.reader = None
@@ -426,13 +435,14 @@ class App:
         page = self.desktop.read_page(self.selected, folder)
         in_trash = self.row.has_deleted_transcript
         can_open = page is not None and not (folder == "Transcripts" and in_trash)
+        self.current_page = page if can_open else None
         self.obsidian_button.configure(state="normal" if can_open else "disabled")
         if folder == "Transcripts" and not in_trash and (page is not None or self.row.has_transcript):
             self.transcript_action = button(self.content, "Delete transcript…", self.delete_transcript, flat=True)
             self.transcript_action.pack(side="bottom", anchor="e", pady=(3, 0))
             self.transcript_action.configure(state="disabled" if "work" in self.jobs or pending else "normal")
         if in_trash and (folder == "Transcripts" or page is None):
-            prompt = label(self.content, "This transcript is in the local trash. Restore it to follow citations again.", 12, MUTED)
+            prompt = label(self.content, "This transcript is in the local trash. Restore it to follow citations again.", 12, palette.muted)
             prompt.configure(wraplength=390)
             prompt.pack(anchor="w", pady=(22, 10))
             self.transcript_action = button(self.content, "Restore transcript", self.restore_transcript, primary=True)
@@ -443,7 +453,7 @@ class App:
             retry = "Retry speaker labels" if job.get("speech_ready") and job["diarize"] else "Retry transcription"
             button(self.content, retry, lambda: self.start_transcription(self.selected, job["diarize"])).pack(anchor="w")
             if job.get("error"):
-                message = label(self.content, job["error"], 10, MUTED)
+                message = label(self.content, job["error"], 10, palette.muted)
                 message.configure(wraplength=420)
                 message.pack(anchor="w", pady=(2, 5))
         if page is not None:
@@ -456,13 +466,13 @@ class App:
             self.reader.show(page)
             return
         if pending:
-            label(self.content, "This lecture is in the transcription queue.", 11, MUTED).pack(anchor="w", pady=16)
+            label(self.content, "This lecture is in the transcription queue.", 11, palette.muted).pack(anchor="w", pady=16)
             return
         if folder == "Transcripts" and job.get("status") in ("failed", "cancelled"):
             return
         state = self.row.status
         if folder == "Remarks" and self.row.has_notes and self.row.has_transcript:
-            label(self.content, "Generate a summary and cited remarks for this older lecture.", 11, MUTED).pack(anchor="w", pady=12)
+            label(self.content, "Generate a summary and cited remarks for this older lecture.", 11, palette.muted).pack(anchor="w", pady=12)
             button(self.content, "Generate remarks…", lambda: self.generate(upgrade=True), primary=True).pack(anchor="w")
             return
         if state in ("recording", "interrupted", "busy"):
@@ -471,7 +481,7 @@ class App:
             text = "Transcribe the recording on this computer to see who said what."
         else:
             text = "Generate full notes, summary keynotes, and cited remarks from this transcript."
-        prompt = label(self.content, text, 12, MUTED)
+        prompt = label(self.content, text, 12, palette.muted)
         prompt.configure(wraplength=400)
         prompt.pack(anchor="w", pady=(26, 12))
         if state == "ready":
@@ -482,8 +492,9 @@ class App:
 
     def jump_to(self, segment):
         self.open_tab("Transcripts")
-        if self.reader:
-            self.reader.focus_segment(segment)
+        if self.reader and self.reader.focus_segment(segment):
+            self.focus_sequence += 1
+            self.focused_segment = {"id": segment, "nonce": self.focus_sequence}
 
     def release_seek(self, _event):
         self.seeking = False
@@ -597,7 +608,7 @@ class App:
 
     def folder_field(self, frame, current):
         paths, _ = folders.catalog(self.desktop.library)
-        label(frame, "Folder", 10, MUTED).pack(anchor="w", pady=(5, 3))
+        label(frame, "Folder", 10, palette.muted).pack(anchor="w", pady=(5, 3))
         options = ["", *paths]
         box = ttk.Combobox(frame, values=["Unfiled lectures", *["Folder · " + p for p in paths]], state="readonly")
         box.pack(fill="x", ipady=3)
@@ -727,11 +738,11 @@ class App:
         show_changes(self)
 
     def dialog(self, title):
-        win = tk.Toplevel(self.root, bg=SIDE)
+        win = tk.Toplevel(self.root, bg=palette.rail)
         win.title(title)
         win.transient(self.root)
         win.columnconfigure(0, weight=1)
-        frame = tk.Frame(win, bg=SIDE, padx=22, pady=18)
+        frame = tk.Frame(win, bg=palette.rail, padx=22, pady=18)
         frame.grid(sticky="nsew")
         label(frame, title, 16, bold=True).pack(fill="x", pady=(0, 10))
         win.bind("<Escape>", lambda _e: win.destroy())
@@ -739,9 +750,9 @@ class App:
         return win, frame
 
     def field(self, parent, name, initial=""):
-        label(parent, name, 10, MUTED).pack(anchor="w", pady=(5, 3))
-        field = tk.Entry(parent, width=38, bg=BG, fg=TEXT, insertbackground=ACCENT,
-                         highlightthickness=1, highlightcolor=ACCENT, highlightbackground=BORDER, relief="flat")
+        label(parent, name, 10, palette.muted).pack(anchor="w", pady=(5, 3))
+        field = tk.Entry(parent, width=38, bg=palette.paper, fg=palette.ink, insertbackground=palette.accent,
+                         highlightthickness=1, highlightcolor=palette.accent, highlightbackground=palette.line, relief="flat")
         field.insert(0, initial)
         field.pack(fill="x", ipady=6)
         return field
@@ -757,10 +768,10 @@ class App:
             title.selection_range(0, "end")
             course = self.field(frame, "Course (optional)")
             if destination:
-                label(frame, "Folder · " + destination, 10, MUTED).pack(anchor="w", pady=5)
+                label(frame, "Folder · " + destination, 10, palette.muted).pack(anchor="w", pady=5)
         if not source:
-            label(frame, "Recording continues if you close this window.", 9, MUTED).pack(anchor="w", pady=(8, 0))
-            level = label(frame, "", 9, MUTED)
+            label(frame, "Recording continues if you close this window.", 9, palette.muted).pack(anchor="w", pady=(8, 0))
+            level = label(frame, "", 9, palette.muted)
             level.pack(anchor="w")
             def check_mic():
                 from .markers import microphone_check
@@ -770,31 +781,37 @@ class App:
             button(frame, "Check microphone", check_mic, flat=True).pack(anchor="w")
 
         def submit(_event=None):
-            if identifier:
-                win.destroy()
-                self.task("capture", "Starting microphone…", lambda: self.desktop.attach_audio(identifier),
-                          lambda key: self.finished("Recording · use Stop recording when finished", key))
-                return
-            name, subject = title.get().strip(), course.get().strip()
-            if not name:
+            name = title.get().strip() if not identifier else ""
+            if not name and not identifier:
                 title.focus_set()
                 return
+            subject = course.get().strip() if not identifier else ""
             win.destroy()
-            def saved(key, notice):
-                try:
-                    folders.file_lecture(self.desktop.library.open(key), destination or "")
-                except (OSError, ValueError) as exc:
-                    notice += f" · Could not update the folder index: {exc}"
-                self.finished(notice, key)
-            if source:
-                self.task("work", "Importing audio…", lambda: self.desktop.import_file(source, name, subject),
-                          lambda key: saved(key, "Audio imported"))
-            else:
-                self.task("capture", "Starting microphone…", lambda: self.desktop.start_recording(name, subject),
-                          lambda key: saved(key, "Recording · use Stop recording when finished"))
+            self.capture_lecture(name, subject, destination, source=source, identifier=identifier)
 
         button(frame, "Import file" if source else "Start recording", submit, primary=True).pack(anchor="e", pady=(16, 0))
         win.bind("<Return>", submit)
+
+    def capture_lecture(self, title, course, folder, *, source=None, identifier=None, device="default"):
+        desktop = self.desktop
+        if identifier:
+            self.task("capture", "Starting microphone…", lambda: desktop.attach_audio(identifier, device=device),
+                      lambda key: self.finished("Recording · use Stop recording when finished", key))
+            return
+
+        def saved(key, notice):
+            try:
+                folders.file_lecture(desktop.library.open(key), folder or "")
+            except (OSError, ValueError) as exc:
+                notice += f" · Could not update the folder index: {exc}"
+            self.finished(notice, key)
+
+        if source:
+            self.task("work", "Importing audio…", lambda: desktop.import_file(source, title, course),
+                      lambda key: saved(key, "Audio imported"))
+        else:
+            self.task("capture", "Starting microphone…", lambda: desktop.start_recording(title, course, device),
+                      lambda key: saved(key, "Recording · use Stop recording when finished"))
 
     def transcribe(self):
         if "work" in self.jobs:
@@ -806,16 +823,16 @@ class App:
         win, frame = self.dialog("Transcribe on this computer")
         voices = tk.BooleanVar(value=True)
         tk.Checkbutton(frame, text="Distinguish speakers (requires Community-1 access)", variable=voices,
-                       bg=SIDE, fg=TEXT, selectcolor=BG, activebackground=SIDE, activeforeground=TEXT).pack(anchor="w")
+                       bg=palette.rail, fg=palette.ink, selectcolor=palette.paper, activebackground=palette.rail, activeforeground=palette.ink).pack(anchor="w")
         label(frame, "For a faster transcript, clear this to skip word alignment and speaker identification.",
-              9, MUTED).pack(anchor="w", pady=(2, 0))
+              9, palette.muted).pack(anchor="w", pady=(2, 0))
 
         def submit():
             use_voices = voices.get()
             win.destroy()
             self.start_transcription(identifier, use_voices)
 
-        label(frame, "The queue keeps working when you close the window.", 9, MUTED).pack(anchor="w")
+        label(frame, "The queue keeps working when you close the window.", 9, palette.muted).pack(anchor="w")
         button(frame, "Queue transcription", submit, primary=True).pack(anchor="e", pady=(12, 0))
 
     def start_transcription(self, identifier, use_voices):
@@ -910,7 +927,7 @@ class App:
                       lambda _: self.after_notes(identifier))
 
     def after_notes(self, identifier):
-        self.tab = "Keynotes"
+        self.tab = self.study_tab(identifier)
         self.finished("Notes ready", identifier)
 
     def delete_transcript(self):
@@ -979,8 +996,8 @@ class App:
         help_text.configure(wraplength=420)
         help_text.pack(fill="x")
         folder = self.field(frame, "Lecture folder", str(vault))
-        folder.configure(state="readonly", readonlybackground=BG)
-        actions = tk.Frame(frame, bg=SIDE)
+        folder.configure(state="readonly", readonlybackground=palette.paper)
+        actions = tk.Frame(frame, bg=palette.rail)
         actions.pack(anchor="w", pady=(12, 0))
 
         def copy_folder():
@@ -1061,11 +1078,11 @@ class App:
 
     def sync_dialog(self):
         win, frame = self.dialog("Sync reviewed notes")
-        label(frame, "Use a dedicated private notes repository.", 10, MUTED).pack(anchor="w")
+        label(frame, "Use a dedicated private notes repository.", 10, palette.muted).pack(anchor="w")
         url = self.field(frame, "Remote URL (for first-time connection)")
         transcripts = tk.BooleanVar(value=False)
-        tk.Checkbutton(frame, text="Include full transcript Markdown", variable=transcripts, bg=SIDE,
-                       fg=TEXT, activebackground=SIDE, activeforeground=TEXT, selectcolor=BG).pack(anchor="w", pady=8)
+        tk.Checkbutton(frame, text="Include full transcript Markdown", variable=transcripts, bg=palette.rail,
+                       fg=palette.ink, activebackground=palette.rail, activeforeground=palette.ink, selectcolor=palette.paper).pack(anchor="w", pady=8)
 
         def submit():
             remote, include = url.get().strip(), transcripts.get()
@@ -1108,9 +1125,14 @@ def main(argv=None):
         return 1
     root.report_callback_exception = lambda typ, exc, tb: messagebox.showerror("Lecture Asides", str(exc), parent=root)
     app = App(root, args.vault or preferred_vault())
+    from .classic_theme import watch
+    stop_theme = watch(root)
     if args.sample:
         root.after_idle(app.sample)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        stop_theme()
     return 0
 
 

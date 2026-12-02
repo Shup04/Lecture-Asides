@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import font as tkfont, ttk
 
 from .providers import KINDS
-from .theme import ACCENT, BG, MUTED, SELECT, TEXT, mono_font, reading_font, ui_font
+from .theme import palette, mono_font, reading_font, ui_font
 
 TIME = r"(?:\d{2,}:)?\d{2}:\d{2}"
 HEADER = re.compile(r"^# .+ — (Notes|Keynotes|Remarks|Transcript)\n\n\d{4}-\d{2}-\d{2}(?: · [^\n]+)?\n+")
@@ -97,7 +97,7 @@ def _page_rows(page, remarks):
 
 class Reader(tk.Frame):
     def __init__(self, parent, *, play_at, jump_to):
-        super().__init__(parent, background=BG)
+        super().__init__(parent, background=palette.paper)
         self.play_at = play_at
         self.jump_to = jump_to
         self.segments = {}
@@ -105,8 +105,8 @@ class Reader(tk.Frame):
         self.keyboard_link = None
         self.column_width = 0
         self.text = tk.Text(
-            self, bg=BG, fg=TEXT, insertbackground=TEXT, selectbackground=SELECT,
-            selectforeground=TEXT, padx=2, pady=8, wrap="word", relief="flat", borderwidth=0,
+            self, bg=palette.paper, fg=palette.ink, insertbackground=palette.ink, selectbackground=palette.soft,
+            selectforeground=palette.on_selection, padx=2, pady=8, wrap="word", relief="flat", borderwidth=0,
             font=reading_font(13), spacing2=3, spacing3=3, highlightthickness=0,
             state="disabled", takefocus=True, cursor="xterm", width=1, height=1,
         )
@@ -122,17 +122,17 @@ class Reader(tk.Frame):
             "subheading": dict(font=ui_font(12, bold=True), spacing1=9, spacing3=3),
             "code": dict(font=mono_font(11)),
             "bullet": dict(lmargin2=18, spacing3=6),
-            "quote": dict(foreground=MUTED, lmargin1=21, lmargin2=21, spacing3=4),
-            "remark-kind": dict(font=ui_font(11, bold=True), foreground=ACCENT, spacing1=18, spacing3=2),
+            "quote": dict(foreground=palette.muted, lmargin1=21, lmargin2=21, spacing3=4),
+            "remark-kind": dict(font=ui_font(11, bold=True), foreground=palette.accent, spacing1=18, spacing3=2),
             "remark-statement": dict(spacing3=3),
-            "remark-scope": dict(font=ui_font(11), foreground=MUTED, spacing2=1, spacing3=5),
+            "remark-scope": dict(font=ui_font(11), foreground=palette.muted, spacing2=1, spacing3=5),
             "remark-quote": dict(font=reading_font(12), lmargin1=16, lmargin2=16, spacing1=5, spacing2=2),
-            "remark-source": dict(font=ui_font(10), foreground=MUTED, lmargin1=16, lmargin2=16, spacing3=5),
+            "remark-source": dict(font=ui_font(10), foreground=palette.muted, lmargin1=16, lmargin2=16, spacing3=5),
             "remark-study": dict(font=ui_font(11), spacing1=6),
-            "seek": dict(font=mono_font(10), foreground=ACCENT, underline=True),
-            "citation": dict(font=mono_font(10), foreground=ACCENT, underline=True),
-            "target": dict(background=SELECT),
-            "keyboard": dict(background=SELECT, foreground=TEXT, underline=True),
+            "seek": dict(font=mono_font(10), foreground=palette.accent, underline=True),
+            "citation": dict(font=mono_font(10), foreground=palette.accent, underline=True),
+            "target": dict(background=palette.soft),
+            "keyboard": dict(background=palette.soft, foreground=palette.ink, underline=True),
         }
         for name, options in styles.items():
             self.text.tag_configure(name, **options)

@@ -3,13 +3,14 @@
 import tkinter as tk
 from tkinter import ttk
 
-from .gui import ACTIVE_JOBS, ACCENT, BG, MUTED, button, label
+from .theme import palette
+from .gui import ACTIVE_JOBS, button, label
 from .providers import PROGRESS_STAGES
 
 
 class QueueWindow(tk.Toplevel):
     def __init__(self, app):
-        super().__init__(app.root, bg=BG, padx=16, pady=12)
+        super().__init__(app.root, bg=palette.paper, padx=16, pady=12)
         self.app = app
         self.records = {}
         self.title("Transcription queue")
@@ -18,7 +19,7 @@ class QueueWindow(tk.Toplevel):
         self.minsize(440, 260)
         self.bind("<Escape>", lambda _: self.destroy())
         label(self, "Transcription queue", 16, bold=True).pack(anchor="w", pady=(0, 8))
-        body = tk.Frame(self, bg=BG)
+        body = tk.Frame(self, bg=palette.paper)
         body.pack(fill="both", expand=True)
         self.table = ttk.Treeview(body, columns=("status",), selectmode="browse")
         self.table.heading("#0", text="Lecture", anchor="w")
@@ -31,10 +32,10 @@ class QueueWindow(tk.Toplevel):
         self.table.pack(side="left", fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", lambda _: self.controls())
         self.table.bind("<Double-Button-1>", lambda _: self.open_selected())
-        self.detail = label(self, "", 10, MUTED)
+        self.detail = label(self, "", 10, palette.muted)
         self.detail.configure(wraplength=570)
         self.detail.pack(fill="x", pady=8)
-        actions = tk.Frame(self, bg=BG)
+        actions = tk.Frame(self, bg=palette.paper)
         actions.pack(fill="x")
         self.open_btn = button(actions, "Open lecture", self.open_selected)
         self.open_btn.pack(side="left")
@@ -85,7 +86,7 @@ class QueueWindow(tk.Toplevel):
         detail = job.get("error") or ("Speech transcript ready." if job.get("speech_ready") else "")
         if not job:
             detail = "Choose Transcribe on a lecture to add it to the queue."
-        self.detail.configure(text=detail, fg=ACCENT if state == "failed" else MUTED)
+        self.detail.configure(text=detail, fg=palette.accent if state == "failed" else palette.muted)
 
     def open_selected(self):
         if job := self.selected():

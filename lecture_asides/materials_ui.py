@@ -6,9 +6,10 @@ from threading import Event
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .theme import palette
 from . import materials
 from .chooser import choose_path
-from .gui import ACCENT, BG, MUTED, SIDE, SURFACE, TEXT, button, label
+from .gui import button, label
 from .setup_ui import show_setup
 
 
@@ -29,7 +30,7 @@ def show_materials(app, *, material=None, page=1):
 
 class MaterialsWindow(tk.Toplevel):
     def __init__(self, app, lecture, name, material=None, page=1):
-        super().__init__(app.root, name=name, bg=BG)
+        super().__init__(app.root, name=name, bg=palette.paper)
         self.app, self.lecture = app, lecture
         self.title(f"Materials · {lecture.metadata['title']}")
         self.transient(app.root)
@@ -48,7 +49,7 @@ class MaterialsWindow(tk.Toplevel):
         self.original = self.image = None
         self.last_directory = None
 
-        header = tk.Frame(self, bg=BG)
+        header = tk.Frame(self, bg=palette.paper)
         header.pack(fill="x", padx=14, pady=(10, 5))
         title = label(header, lecture.metadata["title"], 15, bold=True)
         title.configure(width=1)
@@ -61,9 +62,9 @@ class MaterialsWindow(tk.Toplevel):
         self.picker.pack(fill="x", padx=14, pady=4)
         self.picker.bind("<<ComboboxSelected>>", lambda _: self.select(self.picker.current()))
 
-        footer = tk.Frame(self, bg=SIDE, padx=12, pady=7)
+        footer = tk.Frame(self, bg=palette.rail, padx=12, pady=7)
         footer.pack(side="bottom", fill="x")
-        actions = tk.Frame(footer, bg=SIDE)
+        actions = tk.Frame(footer, bg=palette.rail)
         actions.pack(fill="x")
         label(actions, "Analyze pages").pack(side="left")
         self.first = ttk.Entry(actions, width=5)
@@ -75,12 +76,12 @@ class MaterialsWindow(tk.Toplevel):
         self.analyze_btn.pack(side="left", padx=(4, 0))
         self.open_notes = button(actions, "Open notes in Obsidian", self.open_in_obsidian, flat=True)
         self.open_notes.pack(side="right")
-        self.status = label(footer, "", 10, MUTED)
+        self.status = label(footer, "", 10, palette.muted)
         self.status.pack(fill="x", pady=(5, 0))
         self.progress = ttk.Progressbar(footer, mode="indeterminate")
         self.status.bind("<Configure>", lambda event: self.status.configure(wraplength=max(140, event.width-4)))
 
-        nav = tk.Frame(self, bg=BG)
+        nav = tk.Frame(self, bg=palette.paper)
         nav.pack(fill="x", padx=14, pady=4)
         self.back = button(nav, "Previous", lambda: self.goto(self.page - 1), flat=True)
         self.back.pack(side="left")
@@ -88,7 +89,7 @@ class MaterialsWindow(tk.Toplevel):
         self.page_field = ttk.Entry(nav, width=5)
         self.page_field.pack(side="left")
         self.page_field.bind("<Return>", lambda _: self.goto(self.page_field.get()))
-        self.count = label(nav, "", 10, MUTED)
+        self.count = label(nav, "", 10, palette.muted)
         self.count.pack(side="left", padx=4)
         self.go_btn = button(nav, "Go", lambda: self.goto(self.page_field.get()), flat=True)
         self.go_btn.pack(side="left")
@@ -99,20 +100,20 @@ class MaterialsWindow(tk.Toplevel):
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=14, pady=(0, 10))
-        preview = tk.Frame(self.tabs, bg=BG)
+        preview = tk.Frame(self.tabs, bg=palette.paper)
         self.tabs.add(preview, text="Page preview")
         preview.rowconfigure(0, weight=1)
         preview.columnconfigure(0, weight=1)
-        self.canvas = tk.Canvas(preview, bg=BG, highlightthickness=0, width=100, height=100)
+        self.canvas = tk.Canvas(preview, bg=palette.paper, highlightthickness=0, width=100, height=100)
         self.canvas.grid(row=0, column=0, sticky="nsew")
         for axis, side, row, col in (("x", "horizontal", 1, 0), ("y", "vertical", 0, 1)):
             scroll = ttk.Scrollbar(preview, orient=side, command=getattr(self.canvas, axis+"view"))
             self.canvas.configure(**{axis+"scrollcommand": scroll.set})
             scroll.grid(row=row, column=col, sticky="ew" if axis == "x" else "ns")
         self.canvas.bind("<Configure>", lambda _: self.draw())
-        self.page_notes = tk.Text(self.tabs, wrap="word", bg=SURFACE, fg=TEXT, font=("TkDefaultFont", 11),
+        self.page_notes = tk.Text(self.tabs, wrap="word", bg=palette.surface, fg=palette.ink, font=("TkDefaultFont", 11),
                                   padx=14, pady=10, relief="flat", state="disabled", width=1, height=1)
-        self.page_notes.tag_configure("heading", foreground=ACCENT, font=("TkDefaultFont", 11, "bold"), spacing1=6)
+        self.page_notes.tag_configure("heading", foreground=palette.accent, font=("TkDefaultFont", 11, "bold"), spacing1=6)
         self.tabs.add(self.page_notes, text="Page notes")
         try:
             self.reload(material.id if material else None, page)

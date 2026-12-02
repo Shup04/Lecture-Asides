@@ -170,9 +170,9 @@ class Desktop:
     def stop_recording(self, identifier: str) -> str:
         return self._command("record", "stop", identifier)
 
-    def attach_audio(self, identifier, source=None):
+    def attach_audio(self, identifier, source=None, *, device="default"):
         if source is None:
-            return self._command("record", "start", "--lecture", identifier)
+            return self._command("record", "start", "--lecture", identifier, f"--device={device}")
         return self._command("import", str(Path(source).resolve()), "--lecture", identifier)
 
     def transcribe(self, identifier: str, diarize: bool = True, *, progress=None, cancel_event=None) -> str:

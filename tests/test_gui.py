@@ -1,5 +1,6 @@
 """Exercise the native window with a disposable vault and synthetic media only."""
 
+import gc
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,8 @@ from lecture_asides.library import get_json, put_json
 @unittest.skipUnless(os.environ.get("LECTURE_ASIDES_GUI_TESTS") == "1", "desktop interaction tests are opt-in")
 class WindowTest(unittest.TestCase):
     def setUp(self):
+        # Finalize retired Tk windows on the UI thread before starting a worker.
+        gc.collect()
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:

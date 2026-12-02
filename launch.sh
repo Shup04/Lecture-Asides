@@ -46,7 +46,7 @@ fi
 
 for python in "./.venv/bin/python" python3 /usr/bin/python3; do
     if "$python" -c 'import sys, tkinter; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-        exec "$python" -m lecture_asides.gui "$@"
+        exec "$python" -m lecture_asides.web_window "$@"
     fi
 done
 

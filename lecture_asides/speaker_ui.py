@@ -3,8 +3,9 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .theme import palette
 from . import speaker_names
-from .gui import ACCENT, MUTED, SIDE, SURFACE, TEXT, button, label
+from .gui import button, label
 from .markdown import timestamp
 
 
@@ -22,11 +23,11 @@ def show_speakers(app):
     window.title(f"Speaker names · {lecture.metadata['title']}")
     window.geometry(f"{min(660, window.winfo_screenwidth() - 48)}x{min(560, window.winfo_screenheight() - 80)}")
     window.rowconfigure(0, weight=1)
-    label(frame, lecture.metadata["title"], 10, MUTED).pack(anchor="w", pady=(0, 9))
+    label(frame, lecture.metadata["title"], 10, palette.muted).pack(anchor="w", pady=(0, 9))
     tabs = ttk.Notebook(frame)
     tabs.pack(fill="both", expand=True)
-    voices = tk.Frame(tabs, bg=SIDE, padx=12, pady=8)
-    spellings = tk.Frame(tabs, bg=SIDE, padx=12, pady=8)
+    voices = tk.Frame(tabs, bg=palette.rail, padx=12, pady=8)
+    spellings = tk.Frame(tabs, bg=palette.rail, padx=12, pady=8)
     tabs.add(voices, text="Speaker labels")
     tabs.add(spellings, text="Name spellings")
 
@@ -37,12 +38,12 @@ def show_speakers(app):
         _voice_fields(app, voices, review, names)
     else:
         label(voices, "Add speaker labels in the transcription queue to name individual voices.",
-              11, MUTED).pack(anchor="w")
+              11, palette.muted).pack(anchor="w")
         tabs.select(spellings)
 
     initial_spellings = review["corrections"]
     read_spellings = _spelling_fields(spellings, initial_spellings)
-    actions = tk.Frame(frame, bg=SIDE)
+    actions = tk.Frame(frame, bg=palette.rail)
     actions.pack(fill="x", pady=(12, 0))
 
     def save():
@@ -71,7 +72,7 @@ def show_speakers(app):
 def _voice_fields(app, parent, review, names):
     speakers = review["speakers"]
     source = {segment["id"]: segment for segment in review["segments"]}
-    form = tk.Frame(parent, bg=SIDE)
+    form = tk.Frame(parent, bg=palette.rail)
     form.pack(fill="x")
     form.columnconfigure(1, weight=1)
 
@@ -92,7 +93,7 @@ def _voice_fields(app, parent, review, names):
     display_name.grid(row=1, column=1, sticky="ew", pady=3)
     button(form, "Clear name", lambda: names[selected_voice()].set(""), flat=True).grid(row=1, column=2, padx=(5, 0))
 
-    suggestion_row = tk.Frame(parent, bg=SIDE)
+    suggestion_row = tk.Frame(parent, bg=palette.rail)
     suggestion_row.pack(fill="x", pady=(8, 4))
     label(suggestion_row, "Suggested name", bold=True).pack(side="left")
     suggestion = ttk.Combobox(suggestion_row, state="readonly", width=15)
@@ -101,16 +102,16 @@ def _voice_fields(app, parent, review, names):
     use.pack(side="left")
     heading = label(parent, "Transcript", bold=True)
     heading.pack(anchor="w", pady=(8, 4))
-    panel = tk.Frame(parent, bg=SURFACE)
+    panel = tk.Frame(parent, bg=palette.surface)
     panel.pack(fill="both", expand=True)
     excerpt = tk.Text(panel, height=4, width=1, wrap="word", padx=8, pady=6, relief="flat",
-                      bg=SURFACE, fg=TEXT, font=("TkDefaultFont", 10), cursor="arrow")
+                      bg=palette.surface, fg=palette.ink, font=("TkDefaultFont", 10), cursor="arrow")
     scroll = ttk.Scrollbar(panel, command=excerpt.yview)
     scroll.pack(side="right", fill="y")
     excerpt.configure(yscrollcommand=scroll.set)
     excerpt.pack(fill="both", expand=True)
-    excerpt.tag_configure("speaker", foreground=ACCENT, spacing1=3)
-    playback = tk.Frame(parent, bg=SIDE)
+    excerpt.tag_configure("speaker", foreground=palette.accent, spacing1=3)
+    playback = tk.Frame(parent, bg=palette.rail)
     playback.pack(anchor="w", pady=(5, 0))
     start_time = 0
 
@@ -170,17 +171,17 @@ def _voice_fields(app, parent, review, names):
 
 def _spelling_fields(parent, initial):
     tip = label(parent, "Correct a name wherever it appears in this lecture’s displayed transcript, "
-                        "quotations, and generated notes. The original transcription is kept.", 10, MUTED)
+                        "quotations, and generated notes. The original transcription is kept.", 10, palette.muted)
     tip.pack(fill="x", pady=(0, 8))
     tip.bind("<Configure>", lambda event: tip.configure(wraplength=max(220, event.width - 4)))
-    area = tk.Frame(parent, bg=SIDE)
+    area = tk.Frame(parent, bg=palette.rail)
     area.pack(fill="both", expand=True)
-    canvas = tk.Canvas(area, bg=SIDE, highlightthickness=0, width=1, height=88)
+    canvas = tk.Canvas(area, bg=palette.rail, highlightthickness=0, width=1, height=88)
     scrollbar = ttk.Scrollbar(area, command=canvas.yview)
     scrollbar.pack(side="right", fill="y")
     canvas.configure(yscrollcommand=scrollbar.set)
     canvas.pack(fill="both", expand=True)
-    table = tk.Frame(canvas, bg=SIDE)
+    table = tk.Frame(canvas, bg=palette.rail)
     inner = canvas.create_window(0, 0, anchor="nw", window=table)
     canvas.bind("<Configure>", lambda event: canvas.itemconfigure(inner, width=event.width))
     table.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))

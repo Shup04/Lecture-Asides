@@ -82,7 +82,8 @@ def page_matches(remark, indexed, documents):
 def show_matches(app):
     import tkinter as tk
     from tkinter import messagebox, ttk
-    from .gui import BG, MUTED, SIDE, TEXT, button, label
+    from .gui import button, label
+    from .theme import palette
     from .materials_ui import show_materials
     from .speaker_names import reviewed_names
 
@@ -106,7 +107,7 @@ def show_matches(app):
     window.geometry(f"{min(760, window.winfo_screenwidth()-48)}x{min(620, window.winfo_screenheight()-80)}")
     window.rowconfigure(0, weight=1)
     if not remarks:
-        label(frame, "No transcript remarks are available for this lecture.", 11, MUTED).pack(anchor="w")
+        label(frame, "No transcript remarks are available for this lecture.", 11, palette.muted).pack(anchor="w")
         return window
     label(frame, "Lecture remark", bold=True).pack(anchor="w")
     choices = []
@@ -115,7 +116,7 @@ def show_matches(app):
         choices.append(f"{markdown.timestamp(segment['start'])} · {remark['text']}" if segment else remark["text"])
     selector = ttk.Combobox(frame, state="readonly", values=choices)
     selector.pack(fill="x", pady=(2, 8))
-    evidence = tk.Text(frame, height=7, width=30, wrap="word", bg=SIDE, fg=TEXT, padx=8, pady=6, relief="flat")
+    evidence = tk.Text(frame, height=7, width=30, wrap="word", bg=palette.rail, fg=palette.ink, padx=8, pady=6, relief="flat")
     evidence.pack(fill="both", expand=True)
     label(frame, "Matches in visual notes", bold=True).pack(anchor="w", pady=(8, 3))
     table = ttk.Treeview(frame, columns=("page", "material", "exercise", "chapter"),
@@ -125,9 +126,9 @@ def show_matches(app):
         table.heading(key, text=title, anchor="w")
         table.column(key, width=width, stretch=key != "page")
     table.pack(fill="both", expand=True)
-    detail = tk.Text(frame, height=3, width=30, wrap="word", bg=BG, fg=TEXT, relief="flat")
+    detail = tk.Text(frame, height=3, width=30, wrap="word", bg=palette.paper, fg=palette.ink, relief="flat")
     detail.pack(fill="x", pady=3)
-    status = label(frame, "", 10, MUTED)
+    status = label(frame, "", 10, palette.muted)
     status.pack(anchor="w")
     actions = tk.Frame(frame, bg=frame.cget("bg"))
     actions.pack(fill="x", pady=(6, 0))

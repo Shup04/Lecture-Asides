@@ -2,7 +2,8 @@
 
 from tkinter import ttk
 
-from .gui import MUTED, button, label
+from .theme import palette
+from .gui import button, label
 from .library import get_json
 from .markdown import timestamp
 from .markers import list_markers
@@ -19,7 +20,7 @@ def show_marked_moments(app, lecture):
     segments = get_json(path) if path.is_file() and not path.is_symlink() and not lecture.has_deleted_transcript else []
     window, frame = app.dialog("Marked moments")
     if not marks:
-        label(frame, "Mark a moment during recording to find it here after class.", 11, MUTED).pack(anchor="w")
+        label(frame, "Mark a moment during recording to find it here after class.", 11, palette.muted).pack(anchor="w")
         button(frame, "Close", window.destroy).pack(anchor="e", pady=(10, 0))
         return
     table = ttk.Treeview(frame, columns=("words",), height=min(9, len(marks)), selectmode="browse")
@@ -51,4 +52,4 @@ def show_marked_moments(app, lecture):
         table.bind("<Return>", replay)
         table.bind("<Double-Button-1>", replay)
     else:
-        label(frame, "Playback is available after the recording is saved.", 10, MUTED).pack(anchor="w", pady=8)
+        label(frame, "Playback is available after the recording is saved.", 10, palette.muted).pack(anchor="w", pady=8)
