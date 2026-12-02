@@ -1,7 +1,6 @@
 """Desktop dependency checks and copyable setup commands for EndeavourOS."""
 
 import importlib.util
-import os
 from pathlib import Path
 import shlex
 import shutil
@@ -18,27 +17,17 @@ ACCENT = "#f2b482"
 MODEL_ACCESS = "https://huggingface.co/pyannote/speaker-diarization-community-1"
 
 
-def _client_commands():
+def _client_install_command():
     project = Path(__file__).resolve().parent.parent
     if (project / "launch.sh").is_file() and (project / "pyproject.toml").is_file():
-        install = (f"cd -- {shlex.quote(str(project))} && python3 -m venv .venv && "
-                   ".venv/bin/python -m pip install -e '.[notes]'")
-        launch = [str(project / "launch.sh")]
-    else:
-        install = shlex.join([sys.executable, "-m", "pip", "install", "openai>=2,<4"])
-        launch = [sys.executable, "-m", "lecture_asides.gui"]
-    # The command contains only a hidden input prompt. Credentials never enter Tk's clipboard.
-    prompt = (
-        'if [[ -z "${OPENAI_API_KEY:-}" ]]; then '
-        'read -rs -p "OpenAI API key: " OPENAI_API_KEY || exit 1; echo; fi; '
-        'export OPENAI_API_KEY; exec "$@"'
-    )
-    return install, shlex.join(["bash", "-c", prompt, "lecture-asides", *launch])
+        return (f"cd -- {shlex.quote(str(project))} && python3 -m venv .venv && "
+                ".venv/bin/python -m pip install -e '.[notes]'")
+    return shlex.join([sys.executable, "-m", "pip", "install", "openai>=2,<4"])
 
 
-def show_setup(parent):
+def show_setup(app):
     """Open or refresh the parent's setup window without blocking the Tk event loop."""
-    owner = parent.winfo_toplevel()
+    owner = app.root
     for child in owner.winfo_children():
         if child.winfo_name() == "lecture_setup":
             child.deiconify()
@@ -101,13 +90,38 @@ def show_setup(parent):
         have_audio = all(shutil.which(name) for name in ("ffmpeg", "ffprobe"))
         have_asr = bool(shutil.which("whisperx"))
         have_client = importlib.util.find_spec("openai") is not None
-        have_key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
-        install_client, launch_with_key = _client_commands()
         install_uv = "" if shutil.which("uv") else "sudo pacman -S --needed uv && "
 
         feedback.set("")
         body.configure(state="normal")
         body.delete("1.0", "end")
+        client = "Client available" if have_client else "Client missing"
+        key = "API key configured" if app.notes_api_key else "API key missing"
+        section("OpenAI notes", f"{client} · {key}",
+                "Enter or replace your OpenAI API key for this session. Generating notes sends the transcript to OpenAI.")
+        key_row = tk.Frame(body, bg=SURFACE)
+        entry = tk.Entry(key_row, name="api_key", width=24, show="•", exportselection=False,
+                         bg=BACKGROUND, fg=TEXT, insertbackground=TEXT)
+        entry.pack(side="left", padx=(0, 6), ipady=4)
+
+        def apply_key(_event=None):
+            value = entry.get().strip()
+            if not value or not value.isprintable() or any(ch.isspace() for ch in value):
+                feedback.set("Enter a key without spaces or line breaks.")
+                entry.focus_set()
+                return
+            app.notes_api_key = value
+            entry.delete(0, "end")
+            refresh()
+            feedback.set("Key set for this session.")
+
+        entry.bind("<Return>", apply_key)
+        button(key_row, "Use for this session", apply_key).pack(side="left")
+        body.window_create("end", window=key_row, pady=2)
+        body.insert("end", "\n")
+        if not have_client:
+            actions(("Copy client install", lambda: copy(_client_install_command())))
+
         section("Recording and import", "FFmpeg tools available" if have_audio else "FFmpeg tools missing",
                 "Live capture uses the default microphone. File import uses the first audio track.")
         if not have_audio:
@@ -125,18 +139,6 @@ def show_setup(parent):
         actions(("Open model access", lambda: webbrowser.open(MODEL_ACCESS)),
                 ("Copy sign-in command", lambda: copy(login)))
 
-        client = "Client available" if have_client else "Client missing"
-        key = "API key available" if have_key else "API key missing"
-        section("OpenAI notes", f"{client} · {key}",
-                "Generating notes sends the transcript to the OpenAI API and uses your API account. "
-                "Relaunch after installing the client or setting the key.")
-        choices = []
-        if not have_client:
-            choices.append(("Copy client install", lambda: copy(install_client)))
-        if not have_key:
-            choices.append(("Copy launch with key prompt", lambda: copy(launch_with_key)))
-        if choices:
-            actions(*choices)
         body.configure(state="disabled")
         body.yview_moveto(0)
 

@@ -127,7 +127,7 @@ class Desktop:
         except FileNotFoundError:
             return None
 
-    def _command(self, *args: str, progress=None, cancel_event=None) -> str:
+    def _command(self, *args: str, progress=None, cancel_event=None, env=None) -> str:
         # Using the same interpreter also picks up a project venv and its optional SDK.
         command = [sys.executable, "-m", "lecture_asides", "--vault", str(self.library.vault), *args]
         options = dict(cwd=Path(__file__).resolve().parent.parent, stdin=subprocess.DEVNULL, text=True, errors="replace")
@@ -139,7 +139,7 @@ class Desktop:
                 tempfile.TemporaryDirectory(prefix="lecture-asides-job-") as scratch,
                 tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output,
                 subprocess.Popen(command, **options, stdout=output, stderr=subprocess.PIPE, start_new_session=True,
-                                 env=dict(os.environ, LECTURE_ASIDES_PROGRESS="json", TMPDIR=scratch)) as child,
+                                 env=dict(os.environ if env is None else env, LECTURE_ASIDES_PROGRESS="json", TMPDIR=scratch)) as child,
                 ThreadPoolExecutor(max_workers=1) as reader,
             ):
                 updates = reader.submit(_read_updates, child.stderr, progress)
@@ -149,7 +149,7 @@ class Desktop:
                     raise RuntimeError(error or f"Transcription failed (exit {child.returncode}).")
                 output.seek(0)
                 return output.read().strip()
-        result = subprocess.run(command, **options, capture_output=True)
+        result = subprocess.run(command, **options, capture_output=True, env=env)
         if result.returncode:
             # Dependency logs can contain transcript text. Show the CLI's final error message.
             for line in reversed(result.stderr.splitlines()):
@@ -176,8 +176,9 @@ class Desktop:
             args.append("--no-diarize")
         return self._command(*args, progress=progress, cancel_event=cancel_event)
 
-    def notes(self, identifier: str) -> str:
-        return self._command("notes", identifier)
+    def notes(self, identifier: str, *, api_key=None) -> str:
+        env = dict(os.environ, OPENAI_API_KEY=api_key) if api_key is not None else None
+        return self._command("notes", identifier, env=env)
 
     def delete_transcript(self, identifier: str) -> str:
         return self._command("delete-transcript", identifier)

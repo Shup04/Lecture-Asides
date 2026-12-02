@@ -150,9 +150,9 @@ class WindowTest(unittest.TestCase):
                 self.assertTrue(self.app.player.playing)
 
     def test_setup_and_record_form(self):
-        window = show_setup(self.root)
+        window = show_setup(self.app)
         self.assertTrue(window.winfo_exists())
-        self.assertIs(show_setup(self.root), window)
+        self.assertIs(show_setup(self.app), window)
         window.destroy()
         self.app.record_btn.invoke()
         dialogs = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
@@ -204,4 +204,37 @@ class WindowTest(unittest.TestCase):
         self.assertTrue((self.app.desktop.library.open(self.app.selected).media / "audio.mp3").is_file())
         with patch("lecture_asides.gui.shutil.which", return_value=None), patch("lecture_asides.gui.show_setup") as setup:
             self.app.transcribe()
-        setup.assert_called_once_with(self.root)
+        setup.assert_called_once_with(self.app)
+
+    def test_set_and_replace_key_in_running_app(self):
+        sample_key = "test-only-replacement"
+        self.app.notes_api_key = ""
+        self.app.generate()
+        window = self.root.nametowidget("lecture_setup")
+
+        def key_controls():
+            body, = [child for panel in window.winfo_children() for child in panel.winfo_children()
+                     if isinstance(child, tk.Text)]
+            row, = [child for child in body.winfo_children() if isinstance(child, tk.Frame)]
+            entry, submit = row.winfo_children()
+            return entry, submit
+
+        entry, submit = key_controls()
+        self.assertTrue(entry.cget("show"))
+        submit.invoke()
+        self.assertFalse(self.app.notes_api_key)
+        entry.insert(0, "test-only-initial")
+        submit.invoke()
+        self.assertEqual(self.app.notes_api_key, "test-only-initial")
+        entry, submit = key_controls()
+        self.assertEqual(entry.get(), "")
+        entry.insert(0, sample_key)
+        submit.invoke()
+        window.destroy()
+        self.app.sample()
+        self.wait_for_jobs()
+        with patch("lecture_asides.gui.messagebox.askokcancel", return_value=True), \
+             patch.object(self.app.desktop, "notes", return_value="") as notes:
+            self.app.generate()
+            self.wait_for_jobs()
+        notes.assert_called_once_with(self.app.selected, api_key=sample_key)

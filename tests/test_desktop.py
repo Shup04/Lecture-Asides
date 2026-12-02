@@ -68,6 +68,17 @@ class DesktopTests(unittest.TestCase):
             self.app.sync(include_transcripts=True)
             call.assert_called_with("sync", "run", "--include-transcripts")
 
+    def test_session_key_only_goes_to_the_notes_child(self):
+        result = subprocess.CompletedProcess([], 0, "", "")
+        with patch.dict(os.environ, OPENAI_API_KEY="test-only-inherited"), \
+             patch("lecture_asides.desktop.subprocess.run", return_value=result) as run:
+            self.app.notes("lecture", api_key="test-only-entered")
+            self.assertEqual(run.call_args.kwargs["env"]["OPENAI_API_KEY"], "test-only-entered")
+            self.assertNotIn("test-only-entered", run.call_args.args[0])
+            self.assertEqual(os.environ["OPENAI_API_KEY"], "test-only-inherited")
+            self.app.sync()
+            self.assertIsNone(run.call_args.kwargs["env"])
+
     def test_cancel_quiet_model_tree_and_retry_using_original_media(self):
         lecture = self.app.library.create("Cancellation test", "")
         recording = lecture.media / "audio.mp3"

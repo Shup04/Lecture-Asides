@@ -74,7 +74,7 @@ The transcript assigns labels such as **Speaker 1** across that recording. Overl
 
 ## Generate and review notes
 
-Once `OPENAI_API_KEY` is available in the local environment, generate notes for the saved transcript.
+In the desktop app, open **Setup → OpenAI notes**, enter your key in the masked field, and choose **Use for this session**. Close Setup and choose **Generate notes…** for the saved transcript. The key stays in memory for this app session. For the CLI, set `OPENAI_API_KEY` in the local environment before generating notes.
 
 ```sh
 lecture-asides notes LECTURE_ID

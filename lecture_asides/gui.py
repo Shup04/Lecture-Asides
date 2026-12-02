@@ -131,6 +131,7 @@ class App:
     def __init__(self, root, vault):
         self.root = root
         self.desktop = Desktop(vault)
+        self.notes_api_key = os.environ.get("OPENAI_API_KEY", "").strip()
         self.player = Player()
         self.rows = []
         self.last_media_directory = None
@@ -195,7 +196,7 @@ class App:
         self.sample_btn.pack(anchor="w")
         self.vault_btn = button(tools, "Vault options ▾", self.vault_menu, flat=True)
         self.vault_btn.pack(anchor="w")
-        button(tools, "Setup", lambda: show_setup(root), flat=True).pack(anchor="w")
+        button(tools, "Setup", lambda: show_setup(self), flat=True).pack(anchor="w")
 
         self.main = tk.Frame(body, bg=BG, padx=24, pady=17)
         self.main.pack(fill="both", expand=True)
@@ -515,7 +516,7 @@ class App:
         if "work" in self.jobs:
             return
         if not shutil.which("whisperx"):
-            show_setup(self.root)
+            show_setup(self)
             return
         identifier = self.selected
         win, frame = self.dialog("Transcribe on this computer")
@@ -560,13 +561,14 @@ class App:
         if "work" in self.jobs:
             return
         identifier = self.selected
-        if not os.environ.get("OPENAI_API_KEY"):
-            show_setup(self.root)
+        api_key = self.notes_api_key
+        if not api_key:
+            show_setup(self)
             return
         if messagebox.askokcancel("Generate notes with OpenAI",
                                   "Send this lecture’s transcript to the OpenAI API for full notes and keynotes? API usage is billed to your account.",
                                   parent=self.root):
-            self.task("work", "Generating notes…", lambda: self.desktop.notes(identifier),
+            self.task("work", "Generating notes…", lambda: self.desktop.notes(identifier, api_key=api_key),
                       lambda _: self.after_notes(identifier))
 
     def after_notes(self, identifier):
