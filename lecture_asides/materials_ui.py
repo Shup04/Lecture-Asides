@@ -315,6 +315,7 @@ class MaterialsWindow(tk.Toplevel):
             self.status.configure(text=f"Choose up to {materials.MAX_PAGES} consecutive pages between 1 and {material.pages}.")
             return
         pending = sum(i not in self.notes for i in range(first, last+1))
+
         def show_result(path):
             text = (f"Saved study notes · {path}" if path == self.public_path
                     else f"Kept your edited notes. Revised draft saved at {path}.")
@@ -324,15 +325,13 @@ class MaterialsWindow(tk.Toplevel):
                 self.status.configure(text=text)
             else:
                 self.goto(first, ready_message=text)
-        if not pending and self.public_path.is_file():
-            show_result(self.public_path)
-            return
+
         key = self.app.notes_api_key
         if pending and not key:
             self.status.configure(text="Enter an OpenAI API key in Setup, then generate visual notes.")
             show_setup(self.app)
             return
-        if not messagebox.askokcancel(
+        if pending and not messagebox.askokcancel(
                 "Generate visual notes with OpenAI",
                 f"Send rendered page images from “{material.title}”, pages {first}–{last}, to the OpenAI API? "
                 f"{pending} pages need analysis. API usage is billed to your account.", parent=self):
@@ -350,8 +349,10 @@ class MaterialsWindow(tk.Toplevel):
             show_result(path)
             self.app.notice = f"Visual notes ready · {material.title}"
 
-        self.run(f"Generating visual notes for pages {first}–{last}…",
-                 lambda: materials.analyze_pages(self.lecture, material, first, last, api_key=key, progress=progress),
+        message = f"Generating visual notes for pages {first}–{last}…" if pending else "Exporting saved page analysis…"
+        self.run(message,
+                 lambda: materials.analyze_pages(self.lecture, material, first, last,
+                                                 api_key=key, progress=progress, allow_remote=bool(pending)),
                  analyzed)
 
     def open_in_obsidian(self):

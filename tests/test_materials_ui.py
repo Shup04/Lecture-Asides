@@ -71,10 +71,19 @@ class MaterialsWindowTests(unittest.TestCase):
             self.assertEqual(recognize.call_args.args[-1], 2)
             self.assertEqual(self.window.page, 2)
             self.assertIn("Voltage", self.window.page_notes.get("1.0", "end"))
+            page = materials.page_notes_path(self.lecture, self.window.material)
+            handwritten = page.read_text() + "\nBring the second lab notebook.\n"
+            page.write_text(handwritten)
+            self.app.notes_api_key = ""
             self.window.analyze_btn.invoke()
+            self.wait()
             self.assertEqual(recognize.call_count, 1)
             self.assertEqual(confirm.call_count, 2)
-        page = materials.page_notes_path(self.lecture, self.window.material)
+            self.assertEqual(page.read_text(), handwritten)
+            draft = self.window.material.source.parent / "notes.generated.md"
+            self.assertIn("Revised draft saved", self.window.status.cget("text"))
+            self.assertIn(str(draft), self.window.status.cget("text"))
+            self.assertIn("Thermistor curve", draft.read_text())
         with patch.object(self.app, "open_obsidian_page") as open_note:
             self.window.open_notes.invoke()
             open_note.assert_called_once_with(page)
